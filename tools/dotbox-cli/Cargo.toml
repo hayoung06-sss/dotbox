@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4.6.8", features = ["derive"] }
+cliclack = "0.5.7"
 dotbox-tools.workspace = true
 
 [dev-dependencies]

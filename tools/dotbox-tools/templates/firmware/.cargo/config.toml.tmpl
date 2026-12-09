@@ -1,3 +1,5 @@
+# 기본 보드(esp32-devkitc-v4)의 타겟. 다른 보드는 `dotbox build --board <보드>`로 빌드한다.
+# CLI가 --target과 MCU, DOTBOX_BOARD를 보드에 맞게 넘긴다(DotBox docs/boards.md).
 [build]
 target = "xtensa-esp32-espidf"
 {{target_dir_line}}
@@ -6,11 +8,28 @@ linker = "ldproxy"
 runner = "espflash flash --monitor"
 rustflags = ["--cfg", "espidf_time64"]
 
+[target.xtensa-esp32s3-espidf]
+linker = "ldproxy"
+runner = "espflash flash --monitor"
+rustflags = ["--cfg", "espidf_time64"]
+
+[target.riscv32imc-esp-espidf]
+linker = "ldproxy"
+runner = "espflash flash --monitor"
+rustflags = ["--cfg", "espidf_time64"]
+
+[target.riscv32imac-esp-espidf]
+linker = "ldproxy"
+runner = "espflash flash --monitor"
+rustflags = ["--cfg", "espidf_time64"]
+
 [unstable]
 build-std = ["std", "panic_abort"]
 
 [env]
+# 아래 두 값은 기본 보드 기준이다. 이미 설정된 환경 변수가 있으면 그 값을 쓴다.
 MCU = "esp32"
+DOTBOX_BOARD = "esp32-devkitc-v4"
 ESP_IDF_VERSION = "v5.3.3"
 # ESP-IDF 도구 설치 위치. 경로에 한글, 공백, OneDrive가 있으면 빌드가 실패한다.
 ESP_IDF_TOOLS_INSTALL_DIR = "{{idf_tools_dir}}"

@@ -4,6 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use dotbox_core::board::Board;
 use dotbox_core::display::Side;
 use dotbox_core::pairing::RoleRecord;
 use sha2::{Digest, Sha256};
@@ -209,6 +210,8 @@ pub fn mismatch_warning(local: &LocalConfig) -> Option<String> {
 #[derive(Debug, Clone)]
 pub struct FlashOptions {
     pub targets: Vec<FlashTarget>,
+    /// 빌드할 보드.
+    pub board: &'static Board,
     pub release: bool,
     /// 마지막 모듈을 구운 뒤 모니터를 연다. 대상이 하나일 때만 허용한다.
     pub monitor: bool,
@@ -240,7 +243,7 @@ pub fn flash(project: &Project, options: &FlashOptions) -> Result<FlashReport> {
     let detected: Vec<String> = detect_ports().into_iter().map(|p| p.name).collect();
     let ports = resolve_targets(&options.targets, &local, &detected)?;
 
-    let elf = cargo::build_firmware(project, options.release, options.verbose)?;
+    let elf = cargo::build_firmware(project, options.board, options.release, options.verbose)?;
     let elf_bytes = fs::read(&elf).map_err(|err| Error::io("읽기", &elf, err))?;
     let build_id = build_id(&elf_bytes);
     let partition_table = project.firmware_dir().join("partitions.csv");
@@ -469,6 +472,7 @@ mod tests {
                         port: Some("COM6".to_owned()),
                     },
                 ],
+                board: dotbox_core::board::default_board(),
                 release: true,
                 monitor: true,
                 verbose: false,

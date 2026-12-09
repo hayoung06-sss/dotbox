@@ -228,10 +228,27 @@ right = "3f9a1c0e7b2d4a61"
 
 | 옵션 | 설명 |
 |---|---|
-| `--debug` | 디버그 빌드. 기본은 릴리스(ESP32 디버그 빌드는 크고 느리다) |
+| `--board <BOARD>` | 대상 보드([boards.md](boards.md) 3장). 기본 `esp32-devkitc-v4` |
+| `--release` / `--debug` | 빌드 종류. 기본은 릴리스(ESP32 디버그 빌드는 크고 느리다). 함께 쓸 수 없다 |
+| `-y, --yes` | 묻지 않고 빠진 항목을 기본값으로 채운다 |
 
-- 빌드하기 전에 `path.*`(error 수준)와 `firmware.target_dir`을 점검하고, 실패하면 빌드하지 않는다.
-- `firmware/`에서 `cargo build --message-format=json-render-diagnostics`를 실행해 ELF 경로를 얻는다.
+대화형 입력:
+
+- 옵션으로 주지 않은 항목(보드, 빌드 종류)은 이 순서로 터미널에서 고르게 한다. 옵션으로 준 항목은 묻지 않는다.
+- 다음 경우에는 묻지 않고 빠진 항목을 기본값으로 채운 뒤 stderr에 `보드 <id>, <종류> 빌드 (빠진 항목은 기본값)`를 출력한다.
+  - 모든 항목을 옵션으로 줬을 때(이때는 이 줄도 출력하지 않는다)
+  - `--yes`일 때
+  - stdin이나 stderr가 터미널이 아닐 때(CI, 스크립트, Studio)
+- 대화를 마치면 같은 빌드를 대화 없이 하는 명령(`dotbox build --board <id> --release|--debug`)을 보여 준다.
+- 대화 중 취소(Ctrl+C, Esc)하면 빌드하지 않고 종료 코드 1로 끝낸다.
+
+빌드:
+
+- 핀맵이 없는 범용 보드면 경고한다. 빌드는 계속한다.
+- 빌드하기 전에 `path.*`(error 수준)와 `firmware.target_dir`을 점검하고, `firmware/.cargo/config.toml`에 보드의
+  `[target.<트리플>]` 절이 있는지 확인한다([boards.md](boards.md) 5장). 실패하면 빌드하지 않는다.
+- `firmware/`에서 `cargo build --target <보드 타겟> --message-format=json-render-diagnostics [--release]`를 실행해 ELF 경로를 얻는다.
+  환경 변수 `MCU`(칩 이름)와 `DOTBOX_BOARD`(보드 id)를 넘긴다.
 - stdout에 ELF 경로를, stderr에 `build_id`를 출력한다.
 
 ### 6.5 `dotbox flash`
@@ -244,7 +261,10 @@ right = "3f9a1c0e7b2d4a61"
 | `-p, --port <PORT>` | 시리얼 포트. `--side left\|right`에서만 쓴다 |
 | `--left-port <PORT>` / `--right-port <PORT>` | 모듈별 포트. `--side both`에서만 쓴다 |
 | `--monitor` | 굽고 나서 바로 시리얼 모니터를 연다. `--side left\|right`에서만 쓴다(양쪽 동시는 2단계) |
+| `--board <BOARD>` | 대상 보드. 기본 `esp32-devkitc-v4`. 두 모듈이 같은 보드여야 한다 |
 | `--debug` | 디버그 빌드 |
+
+`flash`는 대화형으로 묻지 않는다. 보드를 생략하면 기본 보드로 빌드한다.
 
 포트 결정 순서(모듈마다):
 
@@ -305,14 +325,19 @@ DotBox Studio를 실행한다. `DIR`을 생략하면 현재 프로젝트(없으�
 | `new` | `project::create` |
 | `doctor` | `doctor::run` → `Report` |
 | `run` | `cargo::run_sim` |
-| `build` | `cargo::build_firmware` |
-| `flash` | `device::flash` |
+| `build` | `cargo::build_firmware(project, board, release, verbose)` |
+| `flash` | `device::flash`(`FlashOptions::board`) |
 | `monitor` | `device::monitor` |
 | `studio` | `studio::launch` |
+
+- 보드 목록은 `dotbox_tools::board`(`dotbox_core::board`를 다시 내보냄)의 `BOARDS`, `default_board`, `find`를 쓴다.
+  범용 보드 경고 문구는 `cargo::board_warning`이다.
+- `build`의 대화형 입력은 CLI(`dotbox-cli`의 `build` 모듈, cliclack)에만 있다. `dotbox-tools`는 터미널 의존성을 갖지 않으므로
+  Studio는 자체 UI로 보드와 빌드 종류를 고른 뒤 `cargo::build_firmware`를 부른다.
 
 ## 미결 사항
 
 - 경로 길이 기준값(80자, 24자). ESP-IDF 빌드로 실측해 정한다.
-- 플래시 용량과 파티션 크기. 보드(CMODULE-43) 확정 후 확인한다.
+- 플래시 용량과 파티션 크기. 보드(CMODULE-43) 확정 후 확인한다. 보드별 차이는 [boards.md](boards.md).
 - 펌웨어 템플릿(`build.rs`, `.cargo/config.toml`, `sdkconfig.defaults`)의 실제 빌드 검증. `dotbox-esp`와 함께 한다.
 - 에셋 원본·생성 형식. `docs/studio.md` 5장의 제안을 Studio 담당과 합의한다.

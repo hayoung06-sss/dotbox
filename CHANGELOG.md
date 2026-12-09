@@ -51,6 +51,11 @@
   - `dotbox build`, `dotbox flash --side left|right|both`, `dotbox monitor`: 펌웨어 빌드, 굽기와 역할 기록, 시리얼 모니터.
     `dotbox-esp`가 아직 없어 실기기 경로는 검증 전이다
   - `dotbox studio`: PATH의 `dotbox-studio` 실행
+  - `dotbox build --board <BOARD> --release|--debug -y`: 대상 보드 선택. 옵션으로 주지 않은 항목은 터미널에서 대화로 묻고,
+    `--yes`나 터미널이 아닐 때는 기본값을 쓴다. `dotbox flash --board <BOARD>`도 추가(기본 `esp32-devkitc-v4`)
+- `dotbox-core::board`: 보드 프로필(칩, Rust 타겟, 플래시 크기, 핀맵)과 빌드 환경 변수 `DOTBOX_BOARD`. 명세는 `docs/boards.md`
+  - `esp32-devkitc-v4`(기본), `esp32c3-super-mini`(핀맵은 제안 값), 범용 `esp32s3`·`esp32c6`(핀맵 없음, 빌드만 가능)
+  - 펌웨어 템플릿 `.cargo/config.toml`에 네 칩의 타겟 설정 추가. 이전에 만든 프로젝트는 기본 보드 외에는 `[target.*]` 절을 옮겨 와야 한다
 - DotBox Studio(`tools/dotbox-studio`): egui 기반 개발 도구 GUI
   - egui 기반 GUI 에디터 기본 뼈대 및 워크스페이스 패키지 추가
   - 32×16·16×16 도트 캔버스 편집기, 팔레트, 패널 경계선 및 실기기 밝기 미리보기 추가

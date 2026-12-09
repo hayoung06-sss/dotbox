@@ -273,3 +273,38 @@ fn new_then_run_then_doctor() {
         .unwrap();
     assert_eq!(engine["level"], "ok", "{engine}");
 }
+
+#[test]
+fn build_without_terminal_uses_defaults_without_prompting() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(dir.path(), "snake", &["--no-firmware"]);
+
+    // 테스트에서는 stdin이 터미널이 아니므로 묻지 않고 기본값으로 진행한다.
+    // 펌웨어 crate가 없어 빌드 전 점검에서 실패한다.
+    let output = dotbox().current_dir(&root).arg("build").output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let err = stderr(&output);
+    assert!(err.contains("보드 esp32-devkitc-v4, 릴리스 빌드"), "{err}");
+    assert!(err.contains("펌웨어 crate가 없습니다"), "{err}");
+
+    // 모든 항목을 옵션으로 주면 기본값 안내도 없다. 범용 보드는 경고한다.
+    let output = dotbox()
+        .current_dir(&root)
+        .args(["build", "--board", "esp32s3", "--debug"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let err = stderr(&output);
+    assert!(!err.contains("기본값"), "{err}");
+    assert!(err.contains("핀맵이 없는 범용 프로필"), "{err}");
+}
+
+#[test]
+fn build_rejects_unknown_board() {
+    let output = dotbox()
+        .args(["build", "--board", "esp8266"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("esp32c3-super-mini"));
+}

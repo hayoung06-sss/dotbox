@@ -14,6 +14,7 @@ pub mod process;
 pub mod project;
 pub mod studio;
 
+pub use dotbox_core::board::{self, Board, Chip};
 pub use dotbox_core::display::Side;
 pub use error::{Error, Result};
 pub use manifest::Project;

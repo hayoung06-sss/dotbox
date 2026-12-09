@@ -1,14 +1,18 @@
 //! `dotbox` 명령줄 도구. 인자를 해석해 `dotbox-tools`를 부르고 결과를 출력하기만 한다.
 //! 명세: `docs/cli.md`.
 
+mod build;
+
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use build::{BuildArgs, Profile};
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use dotbox_tools::device::{self, FlashOptions, FlashTarget};
 use dotbox_tools::doctor::{self, DoctorOptions, Level};
 use dotbox_tools::project::{self, EngineSource, NewOptions};
-use dotbox_tools::{Project, Side, cargo, studio};
+use dotbox_tools::{Board, Project, Side, board, cargo, studio};
 
 #[derive(Debug, Parser)]
 #[command(name = "dotbox", version, about = "DotBox 게임 개발 도구", long_about = None)]
@@ -72,11 +76,20 @@ enum Command {
         #[arg(last = true, value_name = "ARGS")]
         args: Vec<String>,
     },
-    /// 펌웨어를 빌드한다
+    /// 펌웨어를 빌드한다. 옵션으로 주지 않은 항목은 대화로 묻는다
     Build {
-        /// 디버그 빌드(기본은 릴리스)
+        /// 대상 보드
+        #[arg(long, value_name = "BOARD", value_parser = build::board_value_parser())]
+        board: Option<&'static Board>,
+        /// 릴리스 빌드(기본)
+        #[arg(long, conflicts_with = "debug")]
+        release: bool,
+        /// 디버그 빌드
         #[arg(long)]
         debug: bool,
+        /// 묻지 않고 빠진 항목을 기본값으로 채운다
+        #[arg(short, long)]
+        yes: bool,
     },
     /// 펌웨어를 빌드해 모듈에 굽고 역할을 기록한다
     Flash {
@@ -95,6 +108,14 @@ enum Command {
         /// 굽고 나서 시리얼 모니터를 연다(--side left|right)
         #[arg(long)]
         monitor: bool,
+        /// 대상 보드
+        #[arg(
+            long,
+            value_name = "BOARD",
+            value_parser = build::board_value_parser(),
+            default_value = board::default_board().id
+        )]
+        board: &'static Board,
         /// 디버그 빌드(기본은 릴리스)
         #[arg(long)]
         debug: bool,
@@ -258,9 +279,45 @@ fn run(cli: Cli) -> dotbox_tools::Result<ExitCode> {
             cargo::run_sim(&project, release, &args, verbose)?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::Build { debug } => {
+        Command::Build {
+            board,
+            release,
+            debug,
+            yes,
+        } => {
             let project = require_project(cli.project.as_deref())?;
-            let elf = cargo::build_firmware(&project, !debug, verbose)?;
+            let args = BuildArgs {
+                board,
+                profile: match (release, debug) {
+                    (true, _) => Some(Profile::Release),
+                    (_, true) => Some(Profile::Debug),
+                    _ => None,
+                },
+            };
+            let terminal = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+            let choices = if build::should_prompt(&args, yes, terminal) {
+                match build::prompt(args, project.name()).map_err(|err| {
+                    dotbox_tools::Error::new(format!("입력을 받지 못했습니다: {err}"))
+                })? {
+                    Some(choices) => choices,
+                    None => return Ok(ExitCode::FAILURE),
+                }
+            } else {
+                let choices = args.with_defaults();
+                if !args.missing().is_empty() {
+                    out.info(format!("{} (빠진 항목은 기본값)", choices.summary()));
+                }
+                choices
+            };
+            if let Some(warning) = cargo::board_warning(choices.board) {
+                out.warn(warning);
+            }
+            let elf = cargo::build_firmware(
+                &project,
+                choices.board,
+                choices.profile.is_release(),
+                verbose,
+            )?;
             let bytes =
                 std::fs::read(&elf).map_err(|err| dotbox_tools::Error::io("읽기", &elf, err))?;
             out.info(format!("build_id: {}", device::build_id(&bytes)));
@@ -273,6 +330,7 @@ fn run(cli: Cli) -> dotbox_tools::Result<ExitCode> {
             left_port,
             right_port,
             monitor,
+            board,
             debug,
         } => {
             let targets = flash_targets(side, port, left_port, right_port);
@@ -282,10 +340,14 @@ fn run(cli: Cli) -> dotbox_tools::Result<ExitCode> {
                 );
             }
             let project = require_project(cli.project.as_deref())?;
+            if let Some(warning) = cargo::board_warning(board) {
+                out.warn(warning);
+            }
             let report = device::flash(
                 &project,
                 &FlashOptions {
                     targets,
+                    board,
                     release: !debug,
                     monitor,
                     verbose,
@@ -448,6 +510,59 @@ mod tests {
             "v0.1.0",
         ]);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn build_options_are_optional() {
+        let cli = Cli::try_parse_from(["dotbox", "build"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Build {
+                board: None,
+                release: false,
+                debug: false,
+                yes: false
+            }
+        ));
+        let cli = Cli::try_parse_from([
+            "dotbox",
+            "build",
+            "--board",
+            "esp32c3-super-mini",
+            "--debug",
+            "-y",
+        ])
+        .unwrap();
+        match cli.command {
+            Command::Build {
+                board, debug, yes, ..
+            } => {
+                assert_eq!(board.map(|b| b.id), Some("esp32c3-super-mini"));
+                assert!(debug && yes);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn build_rejects_unknown_board_and_both_profiles() {
+        assert!(Cli::try_parse_from(["dotbox", "build", "--board", "esp8266"]).is_err());
+        assert!(Cli::try_parse_from(["dotbox", "build", "--release", "--debug"]).is_err());
+    }
+
+    #[test]
+    fn flash_board_defaults_to_reference_board() {
+        let cli = Cli::try_parse_from(["dotbox", "flash", "--side", "both"]).unwrap();
+        match cli.command {
+            Command::Flash { board, .. } => assert_eq!(board, board::default_board()),
+            other => panic!("{other:?}"),
+        }
+        let cli = Cli::try_parse_from(["dotbox", "flash", "--side", "left", "--board", "esp32c6"])
+            .unwrap();
+        match cli.command {
+            Command::Flash { board, .. } => assert_eq!(board.id, "esp32c6"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

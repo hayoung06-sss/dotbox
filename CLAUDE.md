@@ -58,6 +58,9 @@ ESP32 기반 도트매트릭스 휴대용 게임기 **DotBox**용 통합 게임 
 - 두 모듈은 **같은 펌웨어 이미지**를 쓰고 역할은 런타임에 정한다(플래시 파티션의 역할 레코드).
   연결할 때 빌드 식별자를 교환하고, 펌웨어가 다르면 게임을 시작하지 않는다. 자세한 내용은 `docs/pairing.md`.
 - ADC2는 Wi-Fi(ESP-NOW 포함)와 동시에 쓸 수 없다. 아날로그 입력은 ADC1 핀(GPIO32~39)만 쓴다.
+- 위 표는 기준 보드(`esp32-devkitc-v4`)의 핀맵이다. 다른 보드(ESP32-C3 Super Mini 등)의 칩·타겟·핀맵은
+  `dotbox_core::board::BOARDS` 한 곳에 두고 `docs/boards.md`에 적는다. 펌웨어는 빌드 환경 변수 `DOTBOX_BOARD`로 보드를 안다.
+  C3 핀맵은 실물로 확인하지 않은 제안 값이다.
 
 ## 구조
 
@@ -67,7 +70,7 @@ ESP32 기반 도트매트릭스 휴대용 게임기 **DotBox**용 통합 게임 
 
 ```
 Cargo.toml              # 호스트용 가상 workspace (members = crates/*, examples/*, tools/의 crate; dotbox-esp 제외)
-docs/                   # 명세: game-api.md, cli.md, pairing.md, modes.md, errors.md, studio.md(제안)
+docs/                   # 명세: game-api.md, cli.md, boards.md, pairing.md, modes.md, errors.md, studio.md(제안)
 crates/
   dotbox-core/          # 하드웨어 독립 엔진. std만 쓰고 ESP 의존성은 없다. PC에서 테스트한다
   dotbox-sim/           # 라이브러리. PC 실행기: 마스터·슬레이브 엔진 두 개를 한 창에. 키보드 입력

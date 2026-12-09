@@ -411,6 +411,31 @@ mod tests {
     }
 
     #[test]
+    fn firmware_config_supports_every_board() {
+        let files = render_files(&context(true));
+        let text = file(&files, "firmware/.cargo/config.toml");
+        for board in &dotbox_core::board::BOARDS {
+            assert_eq!(
+                crate::cargo::check_board_config(Some(text), board),
+                Ok(()),
+                "{}",
+                board.id
+            );
+        }
+        let config: toml::Table = text.parse().unwrap();
+        let default = dotbox_core::board::default_board();
+        assert_eq!(
+            config["build"]["target"].as_str(),
+            Some(default.chip.rust_target())
+        );
+        assert_eq!(config["env"]["MCU"].as_str(), Some(default.chip.mcu()));
+        assert_eq!(
+            config["env"][dotbox_core::board::BOARD_ENV].as_str(),
+            Some(default.id)
+        );
+    }
+
+    #[test]
     fn role_partition_offset_matches_device_constant() {
         let files = render_files(&context(true));
         let row = file(&files, "firmware/partitions.csv")
