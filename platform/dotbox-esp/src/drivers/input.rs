@@ -1,10 +1,8 @@
-//! 조이스틱(ADC1 X/Y), 버튼, 결합 감지 홀센서 드라이버 (`dotbox_core::hal::InputSource` 구현).
-
 use dotbox_core::hal::{InputSource, RawInput};
 use dotbox_core::{Error, Result};
+use esp_idf_hal::delay::FreeRtos;
 use esp_idf_hal::gpio::{AnyIOPin, Input, PinDriver, Pull};
 
-/// ESP32 ADC1(가변 핀 지원) + GPIO 입력 드라이버.
 pub struct EspInput<'d> {
     adc_handle: esp_idf_sys::adc_oneshot_unit_handle_t,
     joy_x_chan: esp_idf_sys::adc_channel_t,
@@ -18,9 +16,6 @@ pub struct EspInput<'d> {
 }
 
 impl<'d> EspInput<'d> {
-    /// 지정한 ADC1 조이스틱 핀 번호와 버튼·홀센서 핀으로 입력 드라이버를 초기화한다.
-    ///
-    /// `joy_x_pin`, `joy_y_pin`이 ADC1 핀이 아니면 [`Error::InvalidArgument`]를 돌려준다.
     pub fn new(
         joy_x_pin: i32,
         joy_y_pin: i32,
@@ -62,6 +57,12 @@ impl<'d> EspInput<'d> {
         let mut dock_sensor = PinDriver::input(dock_sensor_pin).map_err(|_| Error::Io)?;
         dock_sensor.set_pull(Pull::Up).map_err(|_| Error::Io)?;
 
+        FreeRtos::delay_ms(100);
+        for _ in 0..4 {
+            let _ = read_adc_avg(adc_handle, joy_x_chan);
+            let _ = read_adc_avg(adc_handle, joy_y_chan);
+        }
+
         Ok(Self {
             adc_handle,
             joy_x_chan,
@@ -75,33 +76,20 @@ impl<'d> EspInput<'d> {
         })
     }
 
-    /// 조이스틱 X/Y 핀 번호를 돌려준다.
     pub fn joy_pins(&self) -> (i32, i32) {
         (self.joy_x_pin, self.joy_y_pin)
     }
 
-    /// 조이스틱 버튼 핀 번호를 돌려준다.
     pub fn button_pin(&self) -> i32 {
         self.button_pin
     }
 
-    /// 결합 감지 홀센서 핀 번호를 돌려준다.
     pub fn dock_sensor_pin(&self) -> i32 {
         self.dock_sensor_pin
     }
 
-    /// 홀센서로 결합 여부(active-low)를 읽는다.
     pub fn is_docked(&self) -> bool {
         self.dock_sensor.is_low()
-    }
-
-    fn read_adc(&self, channel: esp_idf_sys::adc_channel_t) -> Result<u16> {
-        let mut raw: std::ffi::c_int = 0;
-        let err = unsafe { esp_idf_sys::adc_oneshot_read(self.adc_handle, channel, &mut raw) };
-        if err != esp_idf_sys::ESP_OK {
-            return Err(Error::Io);
-        }
-        Ok(raw.clamp(0, 4095) as u16)
     }
 }
 
@@ -117,14 +105,31 @@ impl Drop for EspInput<'_> {
 
 impl InputSource for EspInput<'_> {
     fn read(&mut self) -> Result<RawInput> {
-        let x = self.read_adc(self.joy_x_chan)?;
-        let y = self.read_adc(self.joy_y_chan)?;
+        let x = read_adc_avg(self.adc_handle, self.joy_x_chan)?;
+        let y = read_adc_avg(self.adc_handle, self.joy_y_chan)?;
         let button_down = self.button.is_low();
         Ok(RawInput { x, y, button_down })
     }
 }
 
-/// GPIO 번호를 ADC1 채널로 변환한다. ADC2이거나 아날로그 미지원 핀이면 거부한다.
+fn read_adc_avg(
+    adc_handle: esp_idf_sys::adc_oneshot_unit_handle_t,
+    channel: esp_idf_sys::adc_channel_t,
+) -> Result<u16> {
+    let mut raw: std::ffi::c_int = 0;
+    let _ = unsafe { esp_idf_sys::adc_oneshot_read(adc_handle, channel, &mut raw) };
+
+    let mut sum: i32 = 0;
+    for _ in 0..4 {
+        let err = unsafe { esp_idf_sys::adc_oneshot_read(adc_handle, channel, &mut raw) };
+        if err != esp_idf_sys::ESP_OK {
+            return Err(Error::Io);
+        }
+        sum += raw.clamp(0, 4095);
+    }
+    Ok((sum / 4) as u16)
+}
+
 fn resolve_adc1_channel(pin: i32) -> Result<esp_idf_sys::adc_channel_t> {
     let mut unit: esp_idf_sys::adc_unit_t = 0;
     let mut channel: esp_idf_sys::adc_channel_t = 0;

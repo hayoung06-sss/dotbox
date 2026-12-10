@@ -20,15 +20,13 @@ use crate::board::PinPool;
 use crate::drivers::{EspBuzzer, EspClock, EspDisplay, EspInput, EspLink};
 
 const STEP_INTERVAL_MS: u32 = 2;
+const ENGINE_THREAD_STACK_BYTES: usize = 24 * 1024;
 
-/// ESP32 runtime configuration (pin map, wiring, brightness, solo test mode).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EspConfig {
     pub pins: PinMap,
     pub serpentine: bool,
     pub brightness_percent: u8,
-    /// When true, attaches an internal virtual partner module so a single ESP32 board
-    /// immediately enters `Connected` state for standalone hardware testing.
     pub solo_mode: bool,
 }
 
@@ -96,7 +94,7 @@ fn status_led_on(state: LinkState, now_ms: u32) -> bool {
 
 pub fn run<F, T>(make_games: F) -> !
 where
-    F: Fn() -> T,
+    F: Fn() -> T + Send + 'static,
     T: Into<Games>,
 {
     run_with_config(make_games, EspConfig::default())
@@ -104,13 +102,19 @@ where
 
 pub fn run_with_config<F, T>(make_games: F, esp_config: EspConfig) -> !
 where
-    F: Fn() -> T,
+    F: Fn() -> T + Send + 'static,
     T: Into<Games>,
 {
     esp_idf_svc::sys::link_patches();
     esp_idf_svc::log::EspLogger::initialize_default();
 
-    if let Err(err) = run_inner(make_games, esp_config) {
+    let result = std::thread::Builder::new()
+        .stack_size(ENGINE_THREAD_STACK_BYTES)
+        .spawn(move || run_inner(make_games, esp_config))
+        .map_err(|_| Error::OutOfMemory)
+        .and_then(|handle| handle.join().map_err(|_| Error::InvalidState)?);
+
+    if let Err(err) = result {
         eprintln!("[dotbox-esp] fatal error: {err}. restarting in 1s...");
         FreeRtos::delay_ms(1000);
         unsafe { esp_idf_sys::esp_restart() };
@@ -167,7 +171,7 @@ where
     );
 
     let peripherals = Peripherals::take().map_err(|_| Error::Io)?;
-    let mut pin_pool = PinPool::new(peripherals.pins);
+    let mut pin_pool = Box::new(PinPool::new(peripherals.pins));
     pin_pool.reserve_if_present(pins.joy_x);
     pin_pool.reserve_if_present(pins.joy_y);
 
@@ -177,24 +181,28 @@ where
     let dock_pin = pin_pool.take_io(pins.dock_sensor)?;
     let status_led_pin = pin_pool.take_io(pins.status_led)?;
 
-    let mut display = EspDisplay::new(peripherals.rmt.channel0, led_pin, pins.led_data)?;
+    let mut display = Box::new(EspDisplay::new(
+        peripherals.rmt.channel0,
+        led_pin,
+        pins.led_data,
+    )?);
     display.set_serpentine(esp_config.serpentine);
     display.set_brightness_percent(esp_config.brightness_percent)?;
 
-    let mut input = EspInput::new(
+    let mut input = Box::new(EspInput::new(
         pins.joy_x,
         pins.joy_y,
         button_pin,
         pins.joy_button,
         dock_pin,
         pins.dock_sensor,
-    )?;
-    let mut buzzer = EspBuzzer::new(
+    )?);
+    let mut buzzer = Box::new(EspBuzzer::new(
         peripherals.ledc.timer0,
         peripherals.ledc.channel0,
         buzzer_pin,
         pins.buzzer,
-    )?;
+    )?);
     let mut status_led = PinDriver::output(status_led_pin).map_err(|_| Error::Io)?;
     let clock = EspClock::new();
     let seed = hardware_seed();
@@ -204,7 +212,7 @@ where
         brightness_percent: esp_config.brightness_percent,
         ..EngineConfig::new(role, build_id)
     };
-    let mut engine = Engine::new(make_games(), config, clock.now_ms())?;
+    let mut engine = Box::new(Engine::new(make_games(), config, clock.now_ms())?);
     let mut last_link_state = engine.link_state();
 
     if esp_config.solo_mode {
@@ -218,15 +226,19 @@ where
             brightness_percent: esp_config.brightness_percent,
             ..EngineConfig::new(partner_role, build_id)
         };
-        let mut partner_engine = Engine::new(make_games(), partner_config, clock.now_ms())?;
-        let mut partner_display = FakeDisplay::default();
+        let mut partner_engine = Box::new(Engine::new(
+            make_games(),
+            partner_config,
+            clock.now_ms(),
+        )?);
+        let mut partner_display = Box::new(FakeDisplay::default());
         let mut partner_input = FakeInput::default();
 
         loop {
             let now_ms = clock.now_ms();
             if role == Side::Left {
                 let mut partner_io = Io {
-                    display: &mut partner_display,
+                    display: partner_display.as_mut(),
                     input: &mut partner_input,
                     link: &mut partner_link,
                     buzzer: None,
@@ -234,25 +246,24 @@ where
                 partner_engine.step(now_ms, &mut partner_io)?;
 
                 let mut io = Io {
-                    display: &mut display,
-                    input: &mut input,
+                    display: display.as_mut(),
+                    input: input.as_mut(),
                     link: &mut my_link,
-                    buzzer: Some(&mut buzzer),
+                    buzzer: Some(buzzer.as_mut()),
                 };
                 engine.step(now_ms, &mut io)?;
             } else {
-                // Master(Left) drives game sound, so attach real buzzer to virtual master in solo Right mode.
                 let mut partner_io = Io {
-                    display: &mut partner_display,
+                    display: partner_display.as_mut(),
                     input: &mut partner_input,
                     link: &mut partner_link,
-                    buzzer: Some(&mut buzzer),
+                    buzzer: Some(buzzer.as_mut()),
                 };
                 partner_engine.step(now_ms, &mut partner_io)?;
 
                 let mut io = Io {
-                    display: &mut display,
-                    input: &mut input,
+                    display: display.as_mut(),
+                    input: input.as_mut(),
                     link: &mut my_link,
                     buzzer: None,
                 };
@@ -274,15 +285,15 @@ where
     } else {
         let sysloop = EspSystemEventLoop::take().map_err(|_| Error::Io)?;
         let nvs = EspDefaultNvsPartition::take().map_err(|_| Error::Io)?;
-        let mut link = EspLink::new(peripherals.modem, sysloop, nvs)?;
+        let mut link = Box::new(EspLink::new(peripherals.modem, sysloop, nvs)?);
 
         loop {
             let now_ms = clock.now_ms();
             let mut io = Io {
-                display: &mut display,
-                input: &mut input,
-                link: &mut link,
-                buzzer: Some(&mut buzzer),
+                display: display.as_mut(),
+                input: input.as_mut(),
+                link: link.as_mut(),
+                buzzer: Some(buzzer.as_mut()),
             };
             engine.step(now_ms, &mut io)?;
 
