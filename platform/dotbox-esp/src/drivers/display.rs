@@ -9,8 +9,6 @@ use esp_idf_hal::peripheral::Peripheral;
 use esp_idf_hal::rmt::config::TransmitConfig;
 use esp_idf_hal::rmt::{PinState, Pulse, RmtChannel, TxRmtDriver, VariableLengthSignal};
 
-use crate::board::PIN_LED_DATA;
-
 /// 16×16 단일 패널 가로·세로 픽셀 수.
 pub const PANEL_WIDTH: u16 = 16;
 pub const PANEL_HEIGHT: u16 = 16;
@@ -34,10 +32,11 @@ pub struct EspDisplay<'d> {
 }
 
 impl<'d> EspDisplay<'d> {
-    /// RMT 채널과 데이터 핀(`PIN_LED_DATA`)으로 WS2812B 디스플레이 드라이버를 초기화한다.
+    /// RMT 채널과 데이터 핀으로 WS2812B 디스플레이 드라이버를 초기화한다.
     pub fn new<C: RmtChannel>(
         channel: impl Peripheral<P = C> + 'd,
         pin: impl Peripheral<P = impl OutputPin> + 'd,
+        pin_num: i32,
     ) -> Result<Self> {
         let config = TransmitConfig::new().clock_divider(1);
         let tx = TxRmtDriver::new(channel, pin, &config).map_err(|_| Error::Io)?;
@@ -57,7 +56,7 @@ impl<'d> EspDisplay<'d> {
             tx,
             t0: [t0h, t0l],
             t1: [t1h, t1l],
-            pin: PIN_LED_DATA,
+            pin: pin_num,
             brightness_percent: DEFAULT_BRIGHTNESS_PERCENT,
             serpentine: false,
             grb_buf: [0; PANEL_PIXELS * 3],
@@ -119,7 +118,7 @@ impl Display for EspDisplay<'_> {
             self.grb_buf[base + 2] = ((u16::from(px.b) * scale) / 100) as u8;
         }
 
-        // 8KB 메인 태스크 스택 오버플로를 막기 위해 힙 버퍼(VariableLengthSignal)에 펄스를 담아 일괄 전송한다.
+        // 메인 태스크 스택 오버플로를 막기 위해 힙 버퍼(VariableLengthSignal)로 일괄 전송한다.
         let mut signal = VariableLengthSignal::with_capacity(PANEL_PIXELS * 24);
         for &byte in &self.grb_buf {
             for bit in (0..8).rev() {

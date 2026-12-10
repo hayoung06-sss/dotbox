@@ -3,22 +3,64 @@
 pub mod board;
 pub mod drivers;
 
-use dotbox_core::hal::Clock;
+use dotbox_core::hal::{Clock, Display};
 use dotbox_core::protocol::BuildId;
-use dotbox_core::{Engine, EngineConfig, Error, Io, LinkState, Side};
-use esp_idf_hal::adc::oneshot::AdcDriver;
+use dotbox_core::{DEFAULT_BRIGHTNESS_PERCENT, Engine, EngineConfig, Error, Io, LinkState, Side};
 use esp_idf_hal::delay::FreeRtos;
 use esp_idf_hal::gpio::PinDriver;
 use esp_idf_hal::peripherals::Peripherals;
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
 
+pub use board::PinMap;
 pub use dotbox_core::{Games, Result};
 
+use crate::board::PinPool;
 use crate::drivers::{EspBuzzer, EspClock, EspDisplay, EspInput, EspLink};
 
 /// 루프 간격(ms). 틱(16ms/33ms)보다 잘게 돌리며 FreeRTOS 워치독에 CPU를 양보한다.
 const STEP_INTERVAL_MS: u32 = 2;
+
+/// ESP32 실기기 실행 설정(핀맵·배선·밝기).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EspConfig {
+    /// 기능별 GPIO 핀맵. 기본값은 선택된 보드의 표준 핀맵이다.
+    pub pins: PinMap,
+    /// WS2812B 16×16 매트릭스 지그재그(serpentine) 배선 여부.
+    pub serpentine: bool,
+    /// 기본 밝기(%). 전원 보호를 위해 최대 25%로 제한된다.
+    pub brightness_percent: u8,
+}
+
+impl Default for EspConfig {
+    fn default() -> Self {
+        Self {
+            pins: PinMap::default(),
+            serpentine: false,
+            brightness_percent: DEFAULT_BRIGHTNESS_PERCENT,
+        }
+    }
+}
+
+impl EspConfig {
+    /// 핀맵을 교체한다.
+    pub const fn with_pins(mut self, pins: PinMap) -> Self {
+        self.pins = pins;
+        self
+    }
+
+    /// 지그재그(serpentine) 배선 여부를 설정한다.
+    pub const fn with_serpentine(mut self, serpentine: bool) -> Self {
+        self.serpentine = serpentine;
+        self
+    }
+
+    /// 기본 밝기(%)를 설정한다(최대 25%로 제한됨).
+    pub const fn with_brightness_percent(mut self, percent: u8) -> Self {
+        self.brightness_percent = percent;
+        self
+    }
+}
 
 /// 선택된 타겟 보드 이름을 돌려준다.
 pub fn board_name() -> &'static str {
@@ -56,11 +98,19 @@ fn status_led_on(state: LinkState, now_ms: u32) -> bool {
     }
 }
 
-/// ESP32 실기기에서 DotBox 게임 엔진을 실행한다.
+/// 선택된 보드의 기본 핀맵으로 ESP32 실기기에서 DotBox 게임 엔진을 실행한다.
 ///
-/// `make_games`는 게임 하나 또는 [`Games`] 목록을 만드는 클로저다.
 /// 복구할 수 없는 오류가 발생하면 시리얼 로그를 남기고 기기를 재시작하므로 반환하지 않는다(`docs/errors.md`).
 pub fn run<F, T>(make_games: F) -> !
+where
+    F: FnOnce() -> T,
+    T: Into<Games>,
+{
+    run_with_config(make_games, EspConfig::default())
+}
+
+/// 사용자 지정 핀맵·배선·밝기 설정([`EspConfig`])으로 ESP32 실기기에서 게임 엔진을 실행한다.
+pub fn run_with_config<F, T>(make_games: F, esp_config: EspConfig) -> !
 where
     F: FnOnce() -> T,
     T: Into<Games>,
@@ -68,7 +118,7 @@ where
     esp_idf_svc::sys::link_patches();
     esp_idf_svc::log::EspLogger::initialize_default();
 
-    if let Err(err) = run_inner(make_games) {
+    if let Err(err) = run_inner(make_games, esp_config) {
         eprintln!("[dotbox-esp] 복구 불가 오류: {err}. 1초 뒤 재시작합니다.");
         FreeRtos::delay_ms(1000);
         unsafe { esp_idf_sys::esp_restart() };
@@ -77,11 +127,14 @@ where
     unreachable!("엔진 루프는 정상 종료하지 않는다")
 }
 
-fn run_inner<F, T>(make_games: F) -> Result<()>
+fn run_inner<F, T>(make_games: F, esp_config: EspConfig) -> Result<()>
 where
     F: FnOnce() -> T,
     T: Into<Games>,
 {
+    let pins = esp_config.pins;
+    pins.validate()?;
+
     let reset_reason = unsafe { esp_idf_sys::esp_reset_reason() };
     let build_id = read_build_id();
     let role = match drivers::storage::read_role_record() {
@@ -111,53 +164,57 @@ where
         build_id[6],
         build_id[7],
     );
+    println!(
+        "[dotbox-esp] 핀맵: led={}, joy=({}, {}), btn={}, buzzer={}, dock={}, status_led={}",
+        pins.led_data,
+        pins.joy_x,
+        pins.joy_y,
+        pins.joy_button,
+        pins.buzzer,
+        pins.dock_sensor,
+        pins.status_led,
+    );
 
     let peripherals = Peripherals::take().map_err(|_| Error::Io)?;
     let sysloop = EspSystemEventLoop::take().map_err(|_| Error::Io)?;
     let nvs = EspDefaultNvsPartition::take().map_err(|_| Error::Io)?;
-    let adc1 = AdcDriver::new(peripherals.adc1).map_err(|_| Error::Io)?;
 
-    #[cfg(feature = "board-wroom32d")]
-    let (mut display, mut input, mut buzzer, mut status_led) = (
-        EspDisplay::new(peripherals.rmt.channel0, peripherals.pins.gpio13)?,
-        EspInput::new(
-            &adc1,
-            peripherals.pins.gpio32,
-            peripherals.pins.gpio33,
-            peripherals.pins.gpio25,
-            peripherals.pins.gpio26,
-        )?,
-        EspBuzzer::new(
-            peripherals.ledc.timer0,
-            peripherals.ledc.channel0,
-            peripherals.pins.gpio14,
-        )?,
-        PinDriver::output(peripherals.pins.gpio27).map_err(|_| Error::Io)?,
-    );
+    let mut pin_pool = PinPool::new(peripherals.pins);
+    // ADC1 핀은 입출력 풀에서 먼저 점유 표시해 중복 할당을 방지한다.
+    pin_pool.reserve_if_present(pins.joy_x);
+    pin_pool.reserve_if_present(pins.joy_y);
 
-    #[cfg(feature = "board-c3-supermini")]
-    let (mut display, mut input, mut buzzer, mut status_led) = (
-        EspDisplay::new(peripherals.rmt.channel0, peripherals.pins.gpio6)?,
-        EspInput::new(
-            &adc1,
-            peripherals.pins.gpio0,
-            peripherals.pins.gpio1,
-            peripherals.pins.gpio3,
-            peripherals.pins.gpio7,
-        )?,
-        EspBuzzer::new(
-            peripherals.ledc.timer0,
-            peripherals.ledc.channel0,
-            peripherals.pins.gpio4,
-        )?,
-        PinDriver::output(peripherals.pins.gpio10).map_err(|_| Error::Io)?,
-    );
+    let led_pin = pin_pool.take_io(pins.led_data)?;
+    let button_pin = pin_pool.take_io(pins.joy_button)?;
+    let buzzer_pin = pin_pool.take_io(pins.buzzer)?;
+    let dock_pin = pin_pool.take_io(pins.dock_sensor)?;
+    let status_led_pin = pin_pool.take_io(pins.status_led)?;
 
+    let mut display = EspDisplay::new(peripherals.rmt.channel0, led_pin, pins.led_data)?;
+    display.set_serpentine(esp_config.serpentine);
+    display.set_brightness_percent(esp_config.brightness_percent)?;
+
+    let mut input = EspInput::new(
+        pins.joy_x,
+        pins.joy_y,
+        button_pin,
+        pins.joy_button,
+        dock_pin,
+        pins.dock_sensor,
+    )?;
+    let mut buzzer = EspBuzzer::new(
+        peripherals.ledc.timer0,
+        peripherals.ledc.channel0,
+        buzzer_pin,
+        pins.buzzer,
+    )?;
+    let mut status_led = PinDriver::output(status_led_pin).map_err(|_| Error::Io)?;
     let mut link = EspLink::new(peripherals.modem, sysloop, nvs)?;
     let clock = EspClock::new();
 
     let config = EngineConfig {
         seed: hardware_seed(),
+        brightness_percent: esp_config.brightness_percent,
         ..EngineConfig::new(role, build_id)
     };
     let mut engine = Engine::new(make_games(), config, clock.now_ms())?;

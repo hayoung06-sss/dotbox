@@ -10,7 +10,8 @@ harness = false
 
 [dependencies]
 {{name}} = { path = "../game" }
-dotbox-esp = {{esp_dep}}
+dotbox-esp = {{esp_dep}}
+esp-idf-sys = { version = "0.36", features = ["binstart"] }
 
 [build-dependencies]
 embuild = "0.33"

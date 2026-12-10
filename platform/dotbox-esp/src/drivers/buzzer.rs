@@ -8,20 +8,20 @@ use esp_idf_hal::ledc::{CHANNEL0, LedcDriver, LedcTimerDriver, Resolution, TIMER
 use esp_idf_hal::peripheral::Peripheral;
 use esp_idf_hal::units::Hertz;
 
-use crate::board::PIN_BUZZER;
-
 /// ESP32 LEDC PWM 기반 단음 부저 드라이버.
 pub struct EspBuzzer<'d> {
     driver: LedcDriver<'d>,
+    pin: i32,
     current_freq_hz: u32,
 }
 
 impl<'d> EspBuzzer<'d> {
-    /// LEDC `TIMER0`/`CHANNEL0`과 부저 핀(`PIN_BUZZER`)으로 부저 드라이버를 초기화한다.
+    /// LEDC `TIMER0`/`CHANNEL0`과 부저 핀으로 부저 드라이버를 초기화한다.
     pub fn new(
         timer: impl Peripheral<P = TIMER0> + 'd,
         channel: impl Peripheral<P = CHANNEL0> + 'd,
         pin: impl Peripheral<P = impl OutputPin> + 'd,
+        pin_num: i32,
     ) -> Result<Self> {
         let timer_cfg = TimerConfig::new()
             .frequency(Hertz(1000))
@@ -32,13 +32,14 @@ impl<'d> EspBuzzer<'d> {
 
         Ok(Self {
             driver,
+            pin: pin_num,
             current_freq_hz: 0,
         })
     }
 
     /// 부저 핀 번호를 돌려준다.
     pub fn pin(&self) -> i32 {
-        PIN_BUZZER
+        self.pin
     }
 
     /// 현재 출력 중인 주파수(Hz, 0이면 무음)를 돌려준다.
