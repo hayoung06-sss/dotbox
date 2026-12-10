@@ -1,0 +1,19 @@
+[package]
+name = "dotbox-esp"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+default = ["board-wroom32d"]
+board-wroom32d = []
+board-c3-supermini = []
+
+[dependencies]
+dotbox-core = { path = "../../crates/dotbox-core" }
+esp-idf-hal = "0.45"
+esp-idf-svc = { version = "0.51", features = ["std"] }
+esp-idf-sys = { version = "0.36", features = ["binstart"] }
+
+[build-dependencies]
+embuild = "0.33"
