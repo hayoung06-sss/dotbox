@@ -1,7 +1,7 @@
 [build]
 target = "{{board_target}}"
 {{target_dir_line}}
-[target.xtensa-esp32-espidf]
+[target.{{board_target}}]
 linker = "ldproxy"
 runner = "espflash flash --monitor"
 rustflags = ["--cfg", "espidf_time64"]
