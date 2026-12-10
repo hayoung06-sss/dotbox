@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::board::Board;
 use crate::manifest::{MANIFEST_FILE, Manifest, crate_ident, type_ident, validate_name};
 use crate::paths::{PROJECT_PATH_MAX_CHARS, path_issues};
 use crate::process::to_forward_slashes;
@@ -51,6 +52,33 @@ impl EngineSource {
         }
     }
 
+    /// 선택한 보드 feature를 포함한 `dotbox-esp` 의존성 표기.
+    fn esp_dependency(&self, board: Board) -> String {
+        let quote = |text: &str| toml::Value::String(text.to_owned()).to_string();
+        let feature = quote(board.esp_feature());
+        match self {
+            Self::Git { url, rev: None } => format!(
+                "{{ git = {}, default-features = false, features = [{feature}] }}",
+                quote(url)
+            ),
+            Self::Git {
+                url,
+                rev: Some(rev),
+            } => format!(
+                "{{ git = {}, rev = {}, default-features = false, features = [{feature}] }}",
+                quote(url),
+                quote(rev)
+            ),
+            Self::Path(root) => {
+                let path = format!("{}/platform/dotbox-esp", to_forward_slashes(root));
+                format!(
+                    "{{ path = {}, default-features = false, features = [{feature}] }}",
+                    quote(&path)
+                )
+            }
+        }
+    }
+
     /// 로컬 경로라면 엔진 저장소인지 확인하고 절대 경로로 바꾼다.
     fn resolved(&self) -> Result<Self> {
         match self {
@@ -79,6 +107,8 @@ pub struct NewOptions {
     /// 프로젝트 이름. 없으면 `path`의 마지막 부분.
     pub name: Option<String>,
     pub engine: EngineSource,
+    /// 대상 ESP32 보드.
+    pub board: Board,
     /// `firmware/`를 만들지.
     pub firmware: bool,
     /// `git init`을 할지.
@@ -90,7 +120,7 @@ pub struct NewOptions {
 pub struct Created {
     pub root: PathBuf,
     pub name: String,
-    /// 계속 진행했지만 알려야 할 문제(경로, git).
+    /// 계속 진행했지만 알려 줄 문제(경로, git).
     pub warnings: Vec<String>,
 }
 
@@ -99,6 +129,7 @@ pub struct Created {
 pub struct TemplateContext {
     pub name: String,
     pub engine: EngineSource,
+    pub board: Board,
     pub firmware: bool,
     /// 펌웨어 `[build] target-dir`. `None`이면 적지 않는다(cargo 기본값).
     pub firmware_target_dir: Option<String>,
@@ -108,11 +139,12 @@ pub struct TemplateContext {
 
 impl TemplateContext {
     /// 현재 호스트 OS에 맞는 기본값으로 만든다.
-    pub fn for_host(name: &str, engine: EngineSource, firmware: bool) -> Self {
+    pub fn for_host(name: &str, engine: EngineSource, board: Board, firmware: bool) -> Self {
         let windows = cfg!(windows);
         Self {
             name: name.to_owned(),
             engine,
+            board,
             firmware,
             firmware_target_dir: windows.then(|| format!("C:/dbx/{name}")),
             idf_tools_dir: if windows {
@@ -175,10 +207,10 @@ fn render(template: &str, context: &TemplateContext) -> String {
             "{{sim_dep}}",
             &context.engine.dependency("crates/dotbox-sim"),
         )
-        .replace(
-            "{{esp_dep}}",
-            &context.engine.dependency("platform/dotbox-esp"),
-        )
+        .replace("{{esp_dep}}", &context.engine.esp_dependency(context.board))
+        .replace("{{board_target}}", context.board.cargo_target())
+        .replace("{{board_mcu}}", context.board.mcu())
+        .replace("{{board_toolchain}}", context.board.toolchain_channel())
         .replace("{{target_dir_line}}", &target_dir_line)
         .replace("{{idf_tools_dir}}", &context.idf_tools_dir)
 }
@@ -188,7 +220,7 @@ pub fn render_files(context: &TemplateContext) -> Vec<(PathBuf, String)> {
     let mut files = vec![
         (
             PathBuf::from(MANIFEST_FILE),
-            Manifest::new(&context.name).to_toml(),
+            Manifest::with_board(&context.name, context.board).to_toml(),
         ),
         (PathBuf::from(".gitignore"), GITIGNORE.to_owned()),
         (PathBuf::from("assets/.gitkeep"), String::new()),
@@ -247,7 +279,7 @@ pub fn create(options: &NewOptions) -> Result<Created> {
     ensure_empty_or_missing(&root)?;
     let engine = options.engine.resolved()?;
 
-    let context = TemplateContext::for_host(&name, engine, options.firmware);
+    let context = TemplateContext::for_host(&name, engine, options.board, options.firmware);
     for (relative, content) in render_files(&context) {
         let path = root.join(relative);
         if let Some(parent) = path.parent() {
@@ -293,6 +325,7 @@ mod tests {
         TemplateContext {
             name: "my-game".to_owned(),
             engine: EngineSource::official(),
+            board: Board::Esp32Wroom32d,
             firmware,
             firmware_target_dir: Some("C:/dbx/my-game".to_owned()),
             idf_tools_dir: WINDOWS_IDF_TOOLS_DIR.to_owned(),
@@ -312,7 +345,7 @@ mod tests {
         for (path, content) in render_files(&context(true)) {
             assert!(
                 !content.contains("{{"),
-                "{} 에 남은 자리표시자",
+                "{}에 남은 자리표시자",
                 path.display()
             );
         }
@@ -339,10 +372,13 @@ mod tests {
     }
 
     #[test]
-    fn manifest_uses_project_name() {
-        let files = render_files(&context(false));
+    fn manifest_uses_project_name_and_board() {
+        let mut ctx = context(false);
+        ctx.board = Board::Esp32C3SuperMini;
+        let files = render_files(&ctx);
         let manifest = Manifest::parse(file(&files, MANIFEST_FILE)).unwrap();
         assert_eq!(manifest.project.name, "my-game");
+        assert_eq!(manifest.project.board, Board::Esp32C3SuperMini);
     }
 
     #[test]
@@ -391,6 +427,16 @@ mod tests {
     }
 
     #[test]
+    fn esp_dependency_sets_board_feature() {
+        let engine = EngineSource::official();
+        let dep: toml::Table = format!("d = {}", engine.esp_dependency(Board::Esp32C3SuperMini))
+            .parse()
+            .unwrap();
+        assert_eq!(dep["d"]["default-features"].as_bool(), Some(false));
+        assert_eq!(dep["d"]["features"][0].as_str(), Some("board-c3-supermini"));
+    }
+
+    #[test]
     fn target_dir_is_written_only_when_set() {
         let mut ctx = context(true);
         let files = render_files(&ctx);
@@ -423,7 +469,12 @@ mod tests {
 
     #[test]
     fn host_context_matches_platform() {
-        let ctx = TemplateContext::for_host("snake", EngineSource::official(), true);
+        let ctx = TemplateContext::for_host(
+            "snake",
+            EngineSource::official(),
+            Board::Esp32Wroom32d,
+            true,
+        );
         assert_eq!(ctx.firmware_target_dir.is_some(), cfg!(windows));
     }
 
@@ -438,6 +489,7 @@ mod tests {
             path: dir.path().join("snake"),
             name: None,
             engine: EngineSource::Path(engine_repo()),
+            board: Board::Esp32Wroom32d,
             firmware: true,
             git_init: false,
         })
@@ -465,12 +517,12 @@ mod tests {
             path: dir.path().join("Some Folder"),
             name: Some("pong".to_owned()),
             engine: EngineSource::official(),
+            board: Board::Esp32Wroom32d,
             firmware: false,
             git_init: false,
         })
         .unwrap();
         assert_eq!(created.name, "pong");
-        // 경로 검사는 펌웨어가 있을 때만 경고한다.
         assert!(created.warnings.is_empty());
     }
 
@@ -481,6 +533,7 @@ mod tests {
             path: dir.path().join("my folder"),
             name: Some("pong".to_owned()),
             engine: EngineSource::official(),
+            board: Board::Esp32Wroom32d,
             firmware: true,
             git_init: false,
         })
@@ -496,6 +549,7 @@ mod tests {
             path: dir.path().to_path_buf(),
             name: Some("snake".to_owned()),
             engine: EngineSource::official(),
+            board: Board::Esp32Wroom32d,
             firmware: false,
             git_init: false,
         })
@@ -512,6 +566,7 @@ mod tests {
             path: target,
             name: None,
             engine: EngineSource::official(),
+            board: Board::Esp32Wroom32d,
             firmware: false,
             git_init: false,
         })
@@ -528,6 +583,7 @@ mod tests {
                 path: target.clone(),
                 name: None,
                 engine: EngineSource::official(),
+                board: Board::Esp32Wroom32d,
                 firmware: false,
                 git_init: false,
             })
@@ -543,6 +599,7 @@ mod tests {
             path: dir.path().join("snake"),
             name: None,
             engine: EngineSource::Path(dir.path().to_path_buf()),
+            board: Board::Esp32Wroom32d,
             firmware: false,
             git_init: false,
         })

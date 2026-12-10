@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::board::Board;
 use crate::{Error, Result};
 
 /// 프로젝트 설정 파일 이름.
@@ -27,6 +28,8 @@ pub struct Manifest {
 #[serde(deny_unknown_fields)]
 pub struct ProjectSection {
     pub name: String,
+    #[serde(default)]
+    pub board: Board,
 }
 
 /// 프로젝트 루트 기준 상대 경로.
@@ -51,11 +54,17 @@ impl Default for PathsSection {
 }
 
 impl Manifest {
-    /// 기본 경로를 쓰는 설정을 만든다.
+    /// 기본 경로와 기본 보드(`esp32-wroom-32d`)를 쓰는 설정을 만든다.
     pub fn new(name: &str) -> Self {
+        Self::with_board(name, Board::default())
+    }
+
+    /// 지정한 보드로 설정을 만든다.
+    pub fn with_board(name: &str, board: Board) -> Self {
         Self {
             project: ProjectSection {
                 name: name.to_owned(),
+                board,
             },
             paths: PathsSection::default(),
         }
@@ -101,12 +110,12 @@ pub fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Rust 코드에서 쓰는 crate 이름(`my-game` → `my_game`).
+/// Rust 코드에서 쓰는 crate 이름(`my-game` -> `my_game`).
 pub fn crate_ident(name: &str) -> String {
     name.replace('-', "_")
 }
 
-/// Rust 타입 이름(`my-game` → `MyGame`, `pong-2p` → `Pong2p`).
+/// Rust 타입 이름(`my-game` -> `MyGame`, `pong-2p` -> `Pong2p`).
 pub fn type_ident(name: &str) -> String {
     name.split('-')
         .filter(|part| !part.is_empty())
@@ -154,7 +163,9 @@ impl Project {
                 "{}에서 게임 프로젝트({MANIFEST_FILE})를 찾지 못했습니다",
                 start.display()
             ))
-            .with_hint("프로젝트 디렉토리에서 실행하거나 -C <DIR>로 지정하세요. 새로 만들려면 dotbox new <PATH>")),
+            .with_hint(
+                "프로젝트 디렉토리에서 실행하거나 -C <DIR>로 지정하세요. 새로 만들려면 dotbox new <PATH>",
+            )),
         }
     }
 
@@ -168,6 +179,10 @@ impl Project {
 
     pub fn name(&self) -> &str {
         &self.manifest.project.name
+    }
+
+    pub fn board(&self) -> Board {
+        self.manifest.project.board
     }
 
     pub fn game_dir(&self) -> PathBuf {
@@ -241,6 +256,15 @@ mod tests {
     fn parses_minimal_manifest_with_default_paths() {
         let manifest = Manifest::parse("[project]\nname = \"snake\"\n").unwrap();
         assert_eq!(manifest, Manifest::new("snake"));
+        assert_eq!(manifest.project.board, Board::Esp32Wroom32d);
+    }
+
+    #[test]
+    fn parses_explicit_board() {
+        let manifest =
+            Manifest::parse("[project]\nname = \"snake\"\nboard = \"esp32-c3-supermini\"\n")
+                .unwrap();
+        assert_eq!(manifest.project.board, Board::Esp32C3SuperMini);
     }
 
     #[test]
@@ -260,7 +284,7 @@ mod tests {
 
     #[test]
     fn manifest_round_trips_through_toml() {
-        let manifest = Manifest::new("pong");
+        let manifest = Manifest::with_board("pong", Board::Esp32C3SuperMini);
         assert_eq!(Manifest::parse(&manifest.to_toml()).unwrap(), manifest);
     }
 
@@ -277,6 +301,7 @@ mod tests {
 
         let project = Project::discover(&nested).unwrap();
         assert_eq!(project.name(), "snake");
+        assert_eq!(project.board(), Board::Esp32Wroom32d);
         assert_eq!(project.root(), std::path::absolute(dir.path()).unwrap());
         assert_eq!(project.sim_dir(), project.root().join("sim"));
         assert_eq!(project.firmware_package(), "snake-firmware");

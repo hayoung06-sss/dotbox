@@ -1,10 +1,14 @@
 //! `dotbox` 명령줄 도구. 인자를 해석해 `dotbox-tools`를 부르고 결과를 출력하기만 한다.
 //! 명세: `docs/cli.md`.
 
+mod interactive;
+
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
+use dotbox_tools::board::Board;
 use dotbox_tools::device::{self, FlashOptions, FlashTarget};
 use dotbox_tools::doctor::{self, DoctorOptions, Level};
 use dotbox_tools::project::{self, EngineSource, NewOptions};
@@ -33,11 +37,17 @@ struct Cli {
 enum Command {
     /// 새 게임 프로젝트를 만든다
     New {
-        /// 만들 디렉토리. 마지막 부분이 프로젝트 이름이 된다
-        path: PathBuf,
+        /// 만들 디렉토리. 생략하면 대화형 마법사를 실행한다
+        path: Option<PathBuf>,
+        /// 대화형 프롬프트 강제 실행
+        #[arg(short, long)]
+        interactive: bool,
         /// 프로젝트 이름을 따로 지정한다
         #[arg(long)]
         name: Option<String>,
+        /// 대상 ESP32 보드
+        #[arg(long, value_enum, default_value_t = BoardArg::Esp32Wroom32d)]
+        board: BoardArg,
         /// 엔진 git 저장소
         #[arg(long, value_name = "URL", conflicts_with = "engine_path")]
         engine_git: Option<String>,
@@ -75,8 +85,14 @@ enum Command {
     /// 펌웨어를 빌드한다
     Build {
         /// 디버그 빌드(기본은 릴리스)
-        #[arg(long)]
+        #[arg(long, conflicts_with = "release")]
         debug: bool,
+        /// 릴리스 빌드(대화형 프롬프트를 건너뛴다)
+        #[arg(long, conflicts_with = "debug")]
+        release: bool,
+        /// 대화형 프롬프트 강제 실행
+        #[arg(short, long)]
+        interactive: bool,
     },
     /// 펌웨어를 빌드해 모듈에 굽고 역할을 기록한다
     Flash {
@@ -113,6 +129,23 @@ enum Command {
         /// 열 디렉토리. 생략하면 현재 프로젝트
         dir: Option<PathBuf>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum BoardArg {
+    #[value(name = "esp32-wroom-32d")]
+    Esp32Wroom32d,
+    #[value(name = "esp32-c3-supermini")]
+    Esp32C3SuperMini,
+}
+
+impl From<BoardArg> for Board {
+    fn from(board: BoardArg) -> Self {
+        match board {
+            BoardArg::Esp32Wroom32d => Board::Esp32Wroom32d,
+            BoardArg::Esp32C3SuperMini => Board::Esp32C3SuperMini,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -195,31 +228,63 @@ fn run(cli: Cli) -> dotbox_tools::Result<ExitCode> {
     match cli.command {
         Command::New {
             path,
+            interactive,
             name,
+            board,
             engine_git,
             engine_rev,
             engine_path,
             no_firmware,
             no_git,
         } => {
-            let path = match &cli.project {
-                Some(base) => base.join(path),
-                None => path,
+            // 인자가 있고 -i가 아니면 비대화형 생성, 아니면 대화형 마법사 실행
+            let options = match (interactive, path) {
+                (false, Some(path)) => {
+                    let path = match &cli.project {
+                        Some(base) => base.join(path),
+                        None => path,
+                    };
+                    let engine = match engine_path {
+                        Some(dir) => EngineSource::Path(dir),
+                        None => EngineSource::Git {
+                            url: engine_git
+                                .unwrap_or_else(|| project::OFFICIAL_ENGINE_GIT.to_owned()),
+                            rev: engine_rev,
+                        },
+                    };
+                    NewOptions {
+                        path,
+                        name,
+                        engine,
+                        board: board.into(),
+                        firmware: !no_firmware,
+                        git_init: !no_git,
+                    }
+                }
+                (_, path) => {
+                    // CI·파이프 등 비대화형 환경에서는 경로 누락 오류(종료 코드 2) 반환
+                    if !std::io::stdin().is_terminal() {
+                        usage_error(
+                            "비대화형 환경에서는 만들 디렉토리 경로를 지정해야 합니다 (예: dotbox new my-game)",
+                        );
+                    }
+                    // `--name`이나 위치 인자가 있으면 프롬프트 기본 이름으로 사용
+                    let default_name = name.as_deref().or_else(|| {
+                        path.as_deref()
+                            .and_then(|p| p.file_name())
+                            .and_then(|s| s.to_str())
+                    });
+                    let Some(opts) =
+                        interactive::prompt_new_options(cli.project.as_deref(), default_name)?
+                    else {
+                        out.info("프로젝트 생성을 취소했습니다.");
+                        return Ok(ExitCode::SUCCESS);
+                    };
+                    opts
+                }
             };
-            let engine = match engine_path {
-                Some(dir) => EngineSource::Path(dir),
-                None => EngineSource::Git {
-                    url: engine_git.unwrap_or_else(|| project::OFFICIAL_ENGINE_GIT.to_owned()),
-                    rev: engine_rev,
-                },
-            };
-            let created = project::create(&NewOptions {
-                path,
-                name,
-                engine,
-                firmware: !no_firmware,
-                git_init: !no_git,
-            })?;
+
+            let created = project::create(&options)?;
             for warning in &created.warnings {
                 out.warn(warning);
             }
@@ -258,9 +323,39 @@ fn run(cli: Cli) -> dotbox_tools::Result<ExitCode> {
             cargo::run_sim(&project, release, &args, verbose)?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::Build { debug } => {
-            let project = require_project(cli.project.as_deref())?;
-            let elf = cargo::build_firmware(&project, !debug, verbose)?;
+        Command::Build {
+            debug,
+            release,
+            interactive,
+        } => {
+            // `-i`를 주거나, 터미널에서 `--debug`/`--release` 없이 실행하면 대화형 마법사 진입
+            let use_interactive =
+                interactive || (!debug && !release && std::io::stdin().is_terminal());
+
+            let (project, is_release, is_verbose) = if use_interactive {
+                // 비대화형 환경(CI·파이프)에서 `-i`를 강제한 경우 사용법 오류(종료 코드 2) 반환
+                if !std::io::stdin().is_terminal() {
+                    usage_error(
+                        "비대화형 환경에서는 대화형 빌드를 실행할 수 없습니다 (예: dotbox build --release)",
+                    );
+                }
+                let Some(opts) =
+                    interactive::prompt_build_options(cli.project.as_deref(), debug, verbose)?
+                else {
+                    out.info("펌웨어 빌드를 취소했습니다.");
+                    return Ok(ExitCode::SUCCESS);
+                };
+                (
+                    Project::discover(&opts.project_dir)?,
+                    opts.release,
+                    opts.verbose,
+                )
+            } else {
+                // 비대화형 실행: 기존과 동일하게 `--debug`가 아니면 릴리스 빌드
+                (require_project(cli.project.as_deref())?, !debug, verbose)
+            };
+
+            let elf = cargo::build_firmware(&project, is_release, is_verbose)?;
             let bytes =
                 std::fs::read(&elf).map_err(|err| dotbox_tools::Error::io("읽기", &elf, err))?;
             out.info(format!("build_id: {}", device::build_id(&bytes)));
@@ -392,6 +487,66 @@ mod tests {
     #[test]
     fn cli_definition_is_valid() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn new_allows_omitting_path_for_interactive_mode() {
+        let cli = Cli::try_parse_from(["dotbox", "new"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::New {
+                path: None,
+                interactive: false,
+                board: BoardArg::Esp32Wroom32d,
+                ..
+            }
+        ));
+
+        let cli = Cli::try_parse_from(["dotbox", "new", "snake", "--board", "esp32-c3-supermini"])
+            .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::New {
+                board: BoardArg::Esp32C3SuperMini,
+                ..
+            }
+        ));
+
+        let cli = Cli::try_parse_from(["dotbox", "new", "-i"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::New {
+                path: None,
+                interactive: true,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn build_parses_interactive_and_profile_flags() {
+        let cli = Cli::try_parse_from(["dotbox", "build", "-i"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Build {
+                debug: false,
+                release: false,
+                interactive: true
+            }
+        ));
+
+        let cli = Cli::try_parse_from(["dotbox", "build", "--release"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Build {
+                debug: false,
+                release: true,
+                interactive: false
+            }
+        ));
+
+        // --debug와 --release는 동시에 지정할 수 없다
+        assert!(Cli::try_parse_from(["dotbox", "build", "--debug", "--release"]).is_err());
     }
 
     #[test]

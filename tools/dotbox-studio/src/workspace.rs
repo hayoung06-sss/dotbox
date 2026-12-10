@@ -1,4 +1,5 @@
 use dotbox_tools::Error as ToolsError;
+use dotbox_tools::board::Board;
 use dotbox_tools::doctor::{self, DoctorOptions, Report};
 use dotbox_tools::local::LocalConfig;
 use dotbox_tools::manifest::{MANIFEST_FILE, Manifest, PathsSection, Project, validate_name};
@@ -130,6 +131,7 @@ impl NewProjectDraft {
             path: self.target_path(),
             name: Some(name.to_string()),
             engine,
+            board: Board::default(),
             firmware: self.firmware,
             git_init: self.git_init,
         };

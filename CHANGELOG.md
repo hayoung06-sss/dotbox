@@ -75,3 +75,5 @@
 - `dotbox-studio`: 하단 패널에 왼쪽/오른쪽 모듈 시리얼 로그 뷰어(나란히/단독 보기, 일시정지, 검색, 파일 저장, 패닉·재부팅 강조) 추가
 - `dotbox-studio`: 에셋 탐색기 관리 기능 추가 (새 에셋 만들기 모달, 이름 바꾸기, 복제, 삭제 확인 다이얼로그, OS 탐색기 열기 및 "기타" 파일 분류 표시)
 - `dotbox-studio`: 32×16 장면(화면) 미리보기 탭 추가 (임시 배치용 스크래치패드, 프로젝트 스프라이트 및 현재 캔버스 추가, 텍스트 배치 및 내장 3×5 폰트/TTF 변환기 연동, 마우스 드래그 위치 이동)
+- `dotbox-tools` & `dotbox-cli`: `ESP32-WROOM-32D` 및 `ESP32-C3 Super Mini` 멀티보드 메타데이터·타겟/툴체인 매핑, `dotbox.toml` `board` 필드, `dotbox new --board` 및 대화형 보드 선택 지원 추가
+- `dotbox-esp`: `board-wroom32d` / `board-c3-supermini` feature 분기 핀맵(`board/`) 및 `dotbox_core::hal` 드라이버 골격(`drivers/`) 추가
