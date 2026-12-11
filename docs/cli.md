@@ -111,6 +111,7 @@ cargo install --git https://github.com/hayoung06-sss/dotbox.git dotbox-studio   
 ```toml
 [project]
 name = "my-game"          # 필수. 5.4의 이름 규칙
+board = "esp32-devkitc-v4" # 선택. 기본 대상 보드(boards.md 3장). build/flash에서 --board를 생략하면 쓴다
 
 [paths]                   # 생략하면 아래 기본값. 프로젝트 루트 기준 상대 경로
 game = "game"
@@ -119,7 +120,8 @@ firmware = "firmware"
 assets = "assets"
 ```
 
-알 수 없는 키가 있으면 오류로 처리한다(오타 방지).
+알 수 없는 키가 있으면 오류로 처리한다(오타 방지). `board`가 `board::BOARDS`에 없는 id여도 오류다.
+`board`가 없으면 `dotbox new`가 쓰지 않으며, 그때 `build`는 보드를 묻고 `flash`는 기본 보드를 쓴다.
 
 ### 5.2 `.dotbox/local.toml` (개인 설정, 커밋하지 않음)
 
@@ -160,18 +162,31 @@ right = "3f9a1c0e7b2d4a61"
 
 ## 6. 명령
 
-### 6.1 `dotbox new <PATH>`
+### 6.1 `dotbox new [PATH]`
 
-새 게임 프로젝트를 `<PATH>`에 만든다. 프로젝트 이름은 `<PATH>`의 마지막 부분이다.
+새 게임 프로젝트를 `<PATH>`에 만든다. 프로젝트 이름은 `<PATH>`의 마지막 부분이다. `-C <DIR>`이 있으면 `<PATH>`는 그 기준이다.
 
 | 옵션 | 설명 |
 |---|---|
+| `-i, --interactive` | `<PATH>`를 주어도 옵션으로 정하지 않은 항목을 대화로 묻는다 |
 | `--name <NAME>` | 프로젝트 이름을 따로 지정한다 |
+| `--board <BOARD>` | `dotbox.toml`에 적을 기본 대상 보드(5.1). 생략하면 적지 않는다 |
 | `--engine-git <URL>` | 엔진 git 저장소. 기본은 공식 저장소 |
 | `--engine-rev <REV>` | 고정할 커밋이나 태그. 첫 릴리스 전 기본값은 없음(기본 브랜치) |
 | `--engine-path <DIR>` | git 대신 로컬 엔진 저장소를 쓴다. `--engine-git`, `--engine-rev`와 함께 쓸 수 없다 |
 | `--no-firmware` | `firmware/`를 만들지 않는다(시뮬레이터만) |
 | `--no-git` | `git init`을 하지 않는다 |
+
+대화형 입력:
+
+- `<PATH>`를 생략하거나 `-i`를 주면 대화로 묻는다. `<PATH>`를 주고 `-i`가 없으면 묻지 않는다(스크립트 호환).
+- 옵션으로 주지 않은 항목만 이 순서로 묻는다: 프로젝트 이름과 상위 디렉토리(`<PATH>`가 없을 때. 기본은 `-C` 또는 현재 디렉토리),
+  엔진 소스(공식 git, 다른 git URL과 rev, 로컬 경로), `firmware/` 포함 여부, 기본 보드(펌웨어를 만들 때. "정하지 않음" 가능),
+  `git init` 여부. 이름은 5.4 규칙을, 로컬 엔진 경로는 엔진 저장소인지 입력할 때 검사한다.
+- 펌웨어를 만들면 경로 점검(`path.*`) 문제를 미리 경고한다. 끝에 요약을 보여 주고 확인을 받은 뒤,
+  같은 프로젝트를 대화 없이 만드는 `dotbox new <PATH> ...` 명령을 보여 준다.
+- stdin이나 stderr가 터미널이 아니면 묻지 않는다. 이때 `<PATH>`가 없거나 `-i`를 주면 사용법 오류(종료 코드 2)다.
+- 대화 중 취소하거나 마지막 확인에서 거절하면 아무것도 만들지 않고 종료 코드 1로 끝낸다.
 
 - `<PATH>`가 있고 비어 있지 않으면 실패한다.
 - `--engine-path`가 엔진 저장소가 아니면(`crates/dotbox-core/Cargo.toml` 없음) 실패한다.
@@ -234,13 +249,14 @@ right = "3f9a1c0e7b2d4a61"
 
 | 옵션 | 설명 |
 |---|---|
-| `--board <BOARD>` | 대상 보드([boards.md](boards.md) 3장). 기본 `esp32-devkitc-v4` |
+| `--board <BOARD>` | 대상 보드([boards.md](boards.md) 3장). 생략하면 `dotbox.toml`의 `board`(5.1), 그것도 없으면 묻는다. 기본 `esp32-devkitc-v4` |
 | `--release` / `--debug` | 빌드 종류. 기본은 릴리스(ESP32 디버그 빌드는 크고 느리다). 함께 쓸 수 없다 |
 | `-y, --yes` | 묻지 않고 빠진 항목을 기본값으로 채운다 |
 
 대화형 입력:
 
 - 옵션으로 주지 않은 항목(보드, 빌드 종류)은 이 순서로 터미널에서 고르게 한다. 옵션으로 준 항목은 묻지 않는다.
+  `dotbox.toml`에 `board`가 있으면 보드는 정해진 것으로 보고 묻지 않는다.
 - 다음 경우에는 묻지 않고 빠진 항목을 기본값으로 채운 뒤 stderr에 `보드 <id>, <종류> 빌드 (빠진 항목은 기본값)`를 출력한다.
   - 모든 항목을 옵션으로 줬을 때(이때는 이 줄도 출력하지 않는다)
   - `--yes`일 때
@@ -267,10 +283,10 @@ right = "3f9a1c0e7b2d4a61"
 | `-p, --port <PORT>` | 시리얼 포트. `--side left\|right`에서만 쓴다 |
 | `--left-port <PORT>` / `--right-port <PORT>` | 모듈별 포트. `--side both`에서만 쓴다 |
 | `--monitor` | 굽고 나서 바로 시리얼 모니터를 연다. `--side left\|right`에서만 쓴다(양쪽 동시는 2단계) |
-| `--board <BOARD>` | 대상 보드. 기본 `esp32-devkitc-v4`. 두 모듈이 같은 보드여야 한다 |
+| `--board <BOARD>` | 대상 보드. 생략하면 `dotbox.toml`의 `board`, 그것도 없으면 `esp32-devkitc-v4`. 두 모듈이 같은 보드여야 한다 |
 | `--debug` | 디버그 빌드 |
 
-`flash`는 대화형으로 묻지 않는다. 보드를 생략하면 기본 보드로 빌드한다.
+`flash`는 대화형으로 묻지 않는다.
 
 포트 결정 순서(모듈마다):
 

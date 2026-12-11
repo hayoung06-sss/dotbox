@@ -7,7 +7,7 @@ use std::process::Command;
 use crate::manifest::{MANIFEST_FILE, Manifest, crate_ident, type_ident, validate_name};
 use crate::paths::{PROJECT_PATH_MAX_CHARS, path_issues};
 use crate::process::to_forward_slashes;
-use crate::{Error, Result};
+use crate::{Board, Error, Result};
 
 /// 공식 엔진 저장소.
 pub const OFFICIAL_ENGINE_GIT: &str = "https://github.com/hayoung06-sss/dotbox.git";
@@ -79,6 +79,8 @@ pub struct NewOptions {
     /// 프로젝트 이름. 없으면 `path`의 마지막 부분.
     pub name: Option<String>,
     pub engine: EngineSource,
+    /// `dotbox.toml`에 적을 기본 대상 보드. `None`이면 적지 않는다(빌드할 때 고른다).
+    pub board: Option<&'static Board>,
     /// `firmware/`를 만들지.
     pub firmware: bool,
     /// `git init`을 할지.
@@ -99,6 +101,7 @@ pub struct Created {
 pub struct TemplateContext {
     pub name: String,
     pub engine: EngineSource,
+    pub board: Option<&'static Board>,
     pub firmware: bool,
     /// 펌웨어 `[build] target-dir`. `None`이면 적지 않는다(cargo 기본값).
     pub firmware_target_dir: Option<String>,
@@ -108,11 +111,17 @@ pub struct TemplateContext {
 
 impl TemplateContext {
     /// 현재 호스트 OS에 맞는 기본값으로 만든다.
-    pub fn for_host(name: &str, engine: EngineSource, firmware: bool) -> Self {
+    pub fn for_host(
+        name: &str,
+        engine: EngineSource,
+        board: Option<&'static Board>,
+        firmware: bool,
+    ) -> Self {
         let windows = cfg!(windows);
         Self {
             name: name.to_owned(),
             engine,
+            board,
             firmware,
             firmware_target_dir: windows.then(|| format!("C:/dbx/{name}")),
             idf_tools_dir: if windows {
@@ -188,7 +197,11 @@ pub fn render_files(context: &TemplateContext) -> Vec<(PathBuf, String)> {
     let mut files = vec![
         (
             PathBuf::from(MANIFEST_FILE),
-            Manifest::new(&context.name).to_toml(),
+            match context.board {
+                Some(board) => Manifest::with_board(&context.name, board),
+                None => Manifest::new(&context.name),
+            }
+            .to_toml(),
         ),
         (PathBuf::from(".gitignore"), GITIGNORE.to_owned()),
         (PathBuf::from("assets/.gitkeep"), String::new()),
@@ -247,7 +260,7 @@ pub fn create(options: &NewOptions) -> Result<Created> {
     ensure_empty_or_missing(&root)?;
     let engine = options.engine.resolved()?;
 
-    let context = TemplateContext::for_host(&name, engine, options.firmware);
+    let context = TemplateContext::for_host(&name, engine, options.board, options.firmware);
     for (relative, content) in render_files(&context) {
         let path = root.join(relative);
         if let Some(parent) = path.parent() {
@@ -293,6 +306,7 @@ mod tests {
         TemplateContext {
             name: "my-game".to_owned(),
             engine: EngineSource::official(),
+            board: None,
             firmware,
             firmware_target_dir: Some("C:/dbx/my-game".to_owned()),
             idf_tools_dir: WINDOWS_IDF_TOOLS_DIR.to_owned(),
@@ -343,6 +357,16 @@ mod tests {
         let files = render_files(&context(false));
         let manifest = Manifest::parse(file(&files, MANIFEST_FILE)).unwrap();
         assert_eq!(manifest.project.name, "my-game");
+        assert_eq!(manifest.board().unwrap(), None);
+    }
+
+    #[test]
+    fn manifest_records_chosen_board() {
+        let mut ctx = context(false);
+        ctx.board = crate::board::find("esp32c3-super-mini");
+        let files = render_files(&ctx);
+        let manifest = Manifest::parse(file(&files, MANIFEST_FILE)).unwrap();
+        assert_eq!(manifest.board().unwrap(), ctx.board);
     }
 
     #[test]
@@ -478,7 +502,7 @@ mod tests {
 
     #[test]
     fn host_context_matches_platform() {
-        let ctx = TemplateContext::for_host("snake", EngineSource::official(), true);
+        let ctx = TemplateContext::for_host("snake", EngineSource::official(), None, true);
         assert_eq!(ctx.firmware_target_dir.is_some(), cfg!(windows));
     }
 
@@ -493,6 +517,7 @@ mod tests {
             path: dir.path().join("snake"),
             name: None,
             engine: EngineSource::Path(engine_repo()),
+            board: None,
             firmware: true,
             git_init: false,
         })
@@ -520,6 +545,7 @@ mod tests {
             path: dir.path().join("Some Folder"),
             name: Some("pong".to_owned()),
             engine: EngineSource::official(),
+            board: None,
             firmware: false,
             git_init: false,
         })
@@ -536,6 +562,7 @@ mod tests {
             path: dir.path().join("my folder"),
             name: Some("pong".to_owned()),
             engine: EngineSource::official(),
+            board: None,
             firmware: true,
             git_init: false,
         })
@@ -551,6 +578,7 @@ mod tests {
             path: dir.path().to_path_buf(),
             name: Some("snake".to_owned()),
             engine: EngineSource::official(),
+            board: None,
             firmware: false,
             git_init: false,
         })
@@ -567,6 +595,7 @@ mod tests {
             path: target,
             name: None,
             engine: EngineSource::official(),
+            board: None,
             firmware: false,
             git_init: false,
         })
@@ -583,6 +612,7 @@ mod tests {
                 path: target.clone(),
                 name: None,
                 engine: EngineSource::official(),
+                board: None,
                 firmware: false,
                 git_init: false,
             })
@@ -598,6 +628,7 @@ mod tests {
             path: dir.path().join("snake"),
             name: None,
             engine: EngineSource::Path(dir.path().to_path_buf()),
+            board: None,
             firmware: false,
             git_init: false,
         })

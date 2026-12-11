@@ -157,6 +157,41 @@ fn new_respects_project_base_option() {
 }
 
 #[test]
+fn new_without_path_outside_terminal_is_usage_error() {
+    // 테스트의 표준 입력은 터미널이 아니라서 묻지 못한다.
+    let dir = tempfile::tempdir().unwrap();
+    let output = dotbox()
+        .current_dir(dir.path())
+        .arg("new")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("dotbox new my-game"));
+    let output = dotbox()
+        .current_dir(dir.path())
+        .args(["new", "snake", "-i", "--no-git"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!dir.path().join("snake").exists());
+}
+
+#[test]
+fn new_records_board_in_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(dir.path(), "snake", &["--board", "esp32c3-super-mini"]);
+    let manifest = std::fs::read_to_string(root.join("dotbox.toml")).unwrap();
+    assert!(
+        manifest.contains("board = \"esp32c3-super-mini\""),
+        "{manifest}"
+    );
+
+    let root = new_project(dir.path(), "pong", &[]);
+    let manifest = std::fs::read_to_string(root.join("dotbox.toml")).unwrap();
+    assert!(!manifest.contains("board"), "{manifest}");
+}
+
+#[test]
 fn doctor_outside_project_host_only_passes() {
     let dir = tempfile::tempdir().unwrap();
     let output = dotbox()

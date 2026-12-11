@@ -13,7 +13,8 @@ DotBox의 하드웨어 기준은 원본 ESP32 보드(ESP32-DevKitC V4)다("DotBo
 
 ## 2. 흐름
 
-1. `dotbox build`(또는 `flash`)에서 보드를 고른다. 기본은 `esp32-devkitc-v4`다([cli.md](cli.md) 6.4).
+1. `dotbox build`(또는 `flash`)에서 보드를 고른다. `--board`, `dotbox.toml`의 `board`(`dotbox new --board`가 적는다),
+   대화형 선택 순으로 정하고 기본은 `esp32-devkitc-v4`다([cli.md](cli.md) 5.1, 6.4).
 2. CLI는 `firmware/`에서 `cargo build --target <보드의 Rust 타겟>`을 실행하고 환경 변수 두 개를 넘긴다.
    - `MCU`: ESP-IDF 칩 이름(`esp32`, `esp32c3` 등). `esp-idf-sys`가 읽는다.
    - `DOTBOX_BOARD`: 보드 id(`board::BOARD_ENV`).
@@ -92,10 +93,22 @@ C3는 코어가 하나이고 RAM이 원본 ESP32보다 작다. 성능과 메모�
 다른 보드를 고르면 `build`/`flash`가 빌드 전에 멈추고 해결 방법을 안내한다. 새로 만든 프로젝트의 `[target.*]` 절을
 옮겨 오면 된다. 기본 보드는 그대로 빌드된다.
 
+## 6. 패널 배선
+
+16×16 패널은 행 단위 지그재그이고 **짝수 행(0, 2, ...)이 오른쪽→왼쪽**이다(`pixel::Wiring::SerpentineFromRight`).
+2026-12-10 ESP32 실기기에서 팀원이 확인했다. 패널을 바꿔 달라지면 `pixel::PANEL_WIRING`만 고친다.
+보드마다 다르면 `Board`에 배선 항목을 추가한다.
+
+## 7. 혼자 실행 (ESP32 한 대로 시험)
+
+모듈 하나만으로 게임을 시험할 때 `dotbox_esp::run_with(make_games, Options { solo: true })`를 쓴다.
+
+- 상대 모듈의 엔진을 같은 칩에서 함께 돌리고 메모리 안의 링크(`testing::loopback_pair`)로 잇는다. ESP-NOW는 켜지 않는다.
+- 상대 엔진은 화면이 없고 조이스틱은 중앙에 둔다. 부저는 왼쪽(마스터) 엔진이 쓴다.
+- 이 링크는 송신마다 할당하므로 개발·시험용이다. 배포 펌웨어는 `run`을 쓴다.
+
 ## 미결 사항
 
 - `esp32c3-super-mini` 핀맵의 실물 확인.
-- 패널 배선. `dotbox-esp`는 16×16 패널을 행 단위 지그재그(짝수 행 왼쪽→오른쪽)로 가정한다(`pixel::PANEL_WIRING`).
-  실물이 다르면 그 상수만 고친다. 보드마다 다르면 `Board`에 배선 항목을 추가한다.
 - C3 등 단일 코어 칩에서 틱 예산과 메모리가 충분한지.
 - 두 모듈이 서로 다른 보드인 경우. 지금은 두 모듈이 **같은 이미지**를 쓰므로 같은 보드여야 한다([pairing.md](pairing.md)).

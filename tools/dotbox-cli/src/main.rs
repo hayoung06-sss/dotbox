@@ -2,6 +2,7 @@
 //! 명세: `docs/cli.md`.
 
 mod build;
+mod new;
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -35,13 +36,19 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// 새 게임 프로젝트를 만든다
+    /// 새 게임 프로젝트를 만든다. 경로를 생략하면 대화로 묻는다
     New {
         /// 만들 디렉토리. 마지막 부분이 프로젝트 이름이 된다
-        path: PathBuf,
+        path: Option<PathBuf>,
+        /// 경로를 주어도 옵션으로 정하지 않은 항목을 대화로 묻는다
+        #[arg(short, long)]
+        interactive: bool,
         /// 프로젝트 이름을 따로 지정한다
         #[arg(long)]
         name: Option<String>,
+        /// dotbox.toml에 적을 기본 대상 보드
+        #[arg(long, value_name = "BOARD", value_parser = build::board_value_parser())]
+        board: Option<&'static Board>,
         /// 엔진 git 저장소
         #[arg(long, value_name = "URL", conflicts_with = "engine_path")]
         engine_git: Option<String>,
@@ -78,7 +85,7 @@ enum Command {
     },
     /// 펌웨어를 빌드한다. 옵션으로 주지 않은 항목은 대화로 묻는다
     Build {
-        /// 대상 보드
+        /// 대상 보드. 생략하면 dotbox.toml의 board, 그것도 없으면 묻는다
         #[arg(long, value_name = "BOARD", value_parser = build::board_value_parser())]
         board: Option<&'static Board>,
         /// 릴리스 빌드(기본)
@@ -108,14 +115,9 @@ enum Command {
         /// 굽고 나서 시리얼 모니터를 연다(--side left|right)
         #[arg(long)]
         monitor: bool,
-        /// 대상 보드
-        #[arg(
-            long,
-            value_name = "BOARD",
-            value_parser = build::board_value_parser(),
-            default_value = board::default_board().id
-        )]
-        board: &'static Board,
+        /// 대상 보드. 생략하면 dotbox.toml의 board, 그것도 없으면 기본 보드
+        #[arg(long, value_name = "BOARD", value_parser = build::board_value_parser())]
+        board: Option<&'static Board>,
         /// 디버그 빌드(기본은 릴리스)
         #[arg(long)]
         debug: bool,
@@ -216,31 +218,49 @@ fn run(cli: Cli) -> dotbox_tools::Result<ExitCode> {
     match cli.command {
         Command::New {
             path,
+            interactive,
             name,
+            board,
             engine_git,
             engine_rev,
             engine_path,
             no_firmware,
             no_git,
         } => {
-            let path = match &cli.project {
-                Some(base) => base.join(path),
-                None => path,
+            let base = match &cli.project {
+                Some(base) => base.clone(),
+                None => PathBuf::from("."),
             };
-            let engine = match engine_path {
-                Some(dir) => EngineSource::Path(dir),
-                None => EngineSource::Git {
-                    url: engine_git.unwrap_or_else(|| project::OFFICIAL_ENGINE_GIT.to_owned()),
-                    rev: engine_rev,
-                },
+            let engine = match (engine_path, engine_git, engine_rev) {
+                (Some(dir), _, _) => Some(EngineSource::Path(dir)),
+                (None, None, None) => None,
+                (None, url, rev) => Some(EngineSource::Git {
+                    url: url.unwrap_or_else(|| project::OFFICIAL_ENGINE_GIT.to_owned()),
+                    rev,
+                }),
             };
-            let created = project::create(&NewOptions {
-                path,
+            let args = new::NewArgs {
+                path: path.map(|path| base.join(path)),
                 name,
                 engine,
-                firmware: !no_firmware,
-                git_init: !no_git,
-            })?;
+                board,
+                firmware: no_firmware.then_some(false),
+                git_init: no_git.then_some(false),
+            };
+            let terminal = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+            let prompt = new::should_prompt(args.path.is_some(), interactive, terminal)
+                .unwrap_or_else(|message| usage_error(message));
+            let options: NewOptions = if prompt {
+                match new::prompt(args, &base).map_err(|err| {
+                    dotbox_tools::Error::new(format!("입력을 받지 못했습니다: {err}"))
+                })? {
+                    Some(options) => options,
+                    None => return Ok(ExitCode::FAILURE),
+                }
+            } else {
+                args.into_options()
+            };
+            let created = project::create(&options)?;
             for warning in &created.warnings {
                 out.warn(warning);
             }
@@ -287,7 +307,7 @@ fn run(cli: Cli) -> dotbox_tools::Result<ExitCode> {
         } => {
             let project = require_project(cli.project.as_deref())?;
             let args = BuildArgs {
-                board,
+                board: board.or(project.board()),
                 profile: match (release, debug) {
                     (true, _) => Some(Profile::Release),
                     (_, true) => Some(Profile::Debug),
@@ -340,6 +360,9 @@ fn run(cli: Cli) -> dotbox_tools::Result<ExitCode> {
                 );
             }
             let project = require_project(cli.project.as_deref())?;
+            let board = board
+                .or(project.board())
+                .unwrap_or_else(board::default_board);
             if let Some(warning) = cargo::board_warning(board) {
                 out.warn(warning);
             }
@@ -551,18 +574,56 @@ mod tests {
     }
 
     #[test]
-    fn flash_board_defaults_to_reference_board() {
+    fn flash_board_is_optional() {
+        // 생략하면 dotbox.toml의 board, 그것도 없으면 기본 보드를 쓴다(run에서 정한다).
         let cli = Cli::try_parse_from(["dotbox", "flash", "--side", "both"]).unwrap();
         match cli.command {
-            Command::Flash { board, .. } => assert_eq!(board, board::default_board()),
+            Command::Flash { board, .. } => assert_eq!(board, None),
             other => panic!("{other:?}"),
         }
         let cli = Cli::try_parse_from(["dotbox", "flash", "--side", "left", "--board", "esp32c6"])
             .unwrap();
         match cli.command {
-            Command::Flash { board, .. } => assert_eq!(board.id, "esp32c6"),
+            Command::Flash { board, .. } => assert_eq!(board.map(|b| b.id), Some("esp32c6")),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn new_path_is_optional_and_takes_board() {
+        let cli = Cli::try_parse_from(["dotbox", "new"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::New {
+                path: None,
+                interactive: false,
+                board: None,
+                ..
+            }
+        ));
+        let cli = Cli::try_parse_from([
+            "dotbox",
+            "new",
+            "snake",
+            "-i",
+            "--board",
+            "esp32c3-super-mini",
+        ])
+        .unwrap();
+        match cli.command {
+            Command::New {
+                path,
+                interactive,
+                board,
+                ..
+            } => {
+                assert_eq!(path, Some(PathBuf::from("snake")));
+                assert!(interactive);
+                assert_eq!(board.map(|b| b.id), Some("esp32c3-super-mini"));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(Cli::try_parse_from(["dotbox", "new", "snake", "--board", "esp8266"]).is_err());
     }
 
     #[test]

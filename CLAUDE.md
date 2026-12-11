@@ -37,7 +37,7 @@ ESP32 기반 도트매트릭스 휴대용 게임기 **DotBox**용 통합 게임 
 | 부품 | 핀 | 비고 |
 |---|---|---|
 | ESP32 (Xtensa, 원본 ESP32) | — | 게임 연산, ESP-NOW |
-| WS2812B 16×16 RGB | DIN GPIO13 | 5V. 데이터선에 330~470Ω. 지그재그 배선 여부는 실물로 확인 |
+| WS2812B 16×16 RGB | DIN GPIO13 | 5V. 데이터선에 330~470Ω. 짝수 행이 뒤집힌 지그재그(2026-12-10 실기기 확인, `docs/boards.md` 6장) |
 | 조이스틱 X/Y | GPIO32 / GPIO33 (ADC1) | VCC는 반드시 3.3V |
 | 조이스틱 버튼 | GPIO25 | 내부 풀업, active-low |
 | 수동 부저 | GPIO14 | LEDC PWM. 왼쪽 모듈에는 필수 |
@@ -96,7 +96,7 @@ tools/                  # 호스트 개발 도구 (PC 전용)
 
 - 외부 게임의 펌웨어 바이너리는 `dotbox new`가 만든 `firmware/`에서 빌드한다. `rust-toolchain.toml`(channel = "esp"),
   `.cargo/config.toml`(target, target-dir, runner = espflash), `sdkconfig.defaults`, `partitions.csv`를 갖춘다.
-  템플릿은 2026-12-09에 esp32·esp32c3로 실제 빌드해 확인했다. 실기기 동작(플래시, LED, ESP-NOW)은 아직 확인하지 않았다.
+  템플릿은 2026-12-09에 esp32·esp32c3로 실제 빌드해 확인했다. 현재 `dotbox-esp`의 실기기 동작(플래시, LED, ESP-NOW)은 아직 확인하지 않았다. 2026-12-10 feat/studio의 별도 구현이 ESP32 한 대에서 게임을 돌렸고, 거기서 얻은 결과(배선, ADC 평균, 혼자 실행)를 반영했다.
 - `dotbox-esp`는 보드마다 핀이 달라서 GPIO 번호를 런타임에 받는 ESP-IDF C API(`esp_idf_svc::sys`)를 직접 쓴다
   (RMT·ADC 원샷·LEDC·GPIO, 새 드라이버). Wi-Fi와 ESP-NOW만 `esp-idf-svc` 래퍼를 쓴다.
   `esp-idf-svc` 버전은 `dotbox-esp`와 펌웨어 템플릿에서 같게 둔다.

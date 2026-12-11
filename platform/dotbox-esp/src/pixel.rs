@@ -13,17 +13,21 @@ pub enum Wiring {
     Progressive,
     /// 지그재그. 짝수 행(0, 2, ...)은 왼쪽→오른쪽, 홀수 행은 오른쪽→왼쪽이다.
     Serpentine,
+    /// 첫 행부터 뒤집힌 지그재그. 짝수 행은 오른쪽→왼쪽, 홀수 행은 왼쪽→오른쪽이다.
+    /// 데이터선이 패널 오른쪽 위에서 들어오는 배치다.
+    SerpentineFromRight,
 }
 
-/// DotBox 패널의 배선. 16×16 WS2812B 패널은 대부분 지그재그다.
-/// 실물로 확인하지 않았다(`docs/boards.md` 미결 사항). 다르면 여기만 고친다.
-pub const PANEL_WIRING: Wiring = Wiring::Serpentine;
+/// DotBox 패널의 배선. 2026-12-10 팀원이 실기기(ESP32, 별캐치 게임)에서 짝수 행이 뒤집힌 지그재그임을
+/// 확인했다(`docs/boards.md` 6장). 패널을 바꿔 달라지면 여기만 고친다.
+pub const PANEL_WIRING: Wiring = Wiring::SerpentineFromRight;
 
 /// 화면 좌표 `(x, y)`(왼쪽 위 원점)가 데이터선에서 몇 번째 LED인지.
 pub fn led_index(x: usize, y: usize, wiring: Wiring) -> usize {
     let width = PANEL_WIDTH as usize;
     let column = match wiring {
         Wiring::Serpentine if y % 2 == 1 => width - 1 - x,
+        Wiring::SerpentineFromRight if y % 2 == 0 => width - 1 - x,
         _ => x,
     };
     y * width + column
@@ -62,8 +66,20 @@ mod tests {
     }
 
     #[test]
+    fn serpentine_from_right_reverses_even_rows() {
+        assert_eq!(led_index(0, 0, Wiring::SerpentineFromRight), 15);
+        assert_eq!(led_index(15, 0, Wiring::SerpentineFromRight), 0);
+        assert_eq!(led_index(0, 1, Wiring::SerpentineFromRight), 16);
+        assert_eq!(led_index(0, 2, Wiring::SerpentineFromRight), 47);
+    }
+
+    #[test]
     fn every_led_is_used_once() {
-        for wiring in [Wiring::Progressive, Wiring::Serpentine] {
+        for wiring in [
+            Wiring::Progressive,
+            Wiring::Serpentine,
+            Wiring::SerpentineFromRight,
+        ] {
             let mut seen = [false; PANEL_PIXELS];
             for y in 0..16 {
                 for x in 0..16 {

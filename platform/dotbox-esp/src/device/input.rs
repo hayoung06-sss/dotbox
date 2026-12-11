@@ -8,6 +8,8 @@ use super::esp;
 
 /// ADC 최댓값(12비트).
 const ADC_MAX: i32 = 4095;
+/// 축 하나를 읽을 때 평균 낼 표본 수. 실기기에서 값이 튀어 평균을 낸다(2026-12-10 팀원 확인).
+const ADC_SAMPLES: i32 = 4;
 
 pub struct Joystick {
     adc: sys::adc_oneshot_unit_handle_t,
@@ -66,16 +68,28 @@ impl Joystick {
                 "버튼 풀업",
             )?;
         }
-        Ok(Self { adc, x, y, button })
+        let joystick = Self { adc, x, y, button };
+        // 전원을 넣은 직후에는 값이 안정되지 않는다. 엔진이 첫 값을 중앙으로 잡기 전에 기다렸다가 버린다.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        for channel in [x, y] {
+            joystick.read_axis(channel)?;
+        }
+        Ok(joystick)
     }
 
+    /// 축 값을 읽는다. 채널을 바꾼 직후의 첫 표본은 버리고 나머지를 평균 낸다.
     fn read_axis(&self, channel: sys::adc_channel_t) -> Result<u16> {
         let mut value = 0;
-        esp(
-            unsafe { sys::adc_oneshot_read(self.adc, channel, &mut value) },
-            "조이스틱 읽기",
-        )?;
-        Ok(value.clamp(0, ADC_MAX) as u16)
+        let _ = unsafe { sys::adc_oneshot_read(self.adc, channel, &mut value) };
+        let mut sum = 0;
+        for _ in 0..ADC_SAMPLES {
+            esp(
+                unsafe { sys::adc_oneshot_read(self.adc, channel, &mut value) },
+                "조이스틱 읽기",
+            )?;
+            sum += value.clamp(0, ADC_MAX);
+        }
+        Ok((sum / ADC_SAMPLES) as u16)
     }
 }
 

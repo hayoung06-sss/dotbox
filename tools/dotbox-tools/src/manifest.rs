@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Result};
+use crate::{Board, Error, Result, board};
 
 /// 프로젝트 설정 파일 이름.
 pub const MANIFEST_FILE: &str = "dotbox.toml";
@@ -27,6 +27,9 @@ pub struct Manifest {
 #[serde(deny_unknown_fields)]
 pub struct ProjectSection {
     pub name: String,
+    /// 기본 대상 보드 id(`dotbox_core::board::BOARDS`). `dotbox build`/`flash`에서 `--board`를 주지 않으면 쓴다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board: Option<String>,
 }
 
 /// 프로젝트 루트 기준 상대 경로.
@@ -56,17 +59,38 @@ impl Manifest {
         Self {
             project: ProjectSection {
                 name: name.to_owned(),
+                board: None,
             },
             paths: PathsSection::default(),
         }
     }
 
-    /// TOML 문자열을 해석하고 이름 규칙을 검사한다.
+    /// 기본 대상 보드를 정한 설정을 만든다.
+    pub fn with_board(name: &str, board: &Board) -> Self {
+        let mut manifest = Self::new(name);
+        manifest.project.board = Some(board.id.to_owned());
+        manifest
+    }
+
+    /// TOML 문자열을 해석하고 이름과 보드를 검사한다.
     pub fn parse(text: &str) -> Result<Self> {
         let manifest: Self = toml::from_str(text)
             .map_err(|err| Error::new(format!("{MANIFEST_FILE} 형식 오류: {err}")))?;
         validate_name(&manifest.project.name)?;
+        manifest.board()?;
         Ok(manifest)
+    }
+
+    /// 기본 대상 보드. 적지 않았으면 `None`.
+    pub fn board(&self) -> Result<Option<&'static Board>> {
+        let Some(id) = &self.project.board else {
+            return Ok(None);
+        };
+        board::find(id).map(Some).ok_or_else(|| {
+            let ids: Vec<&str> = board::BOARDS.iter().map(|b| b.id).collect();
+            Error::new(format!("{MANIFEST_FILE}의 보드 '{id}'를 알 수 없습니다"))
+                .with_hint(format!("가능한 값: {}", ids.join(", ")))
+        })
     }
 
     pub fn to_toml(&self) -> String {
@@ -166,6 +190,11 @@ impl Project {
         &self.manifest
     }
 
+    /// `dotbox.toml`에 적은 기본 대상 보드. 읽을 때 검사했으므로 실패하지 않는다.
+    pub fn board(&self) -> Option<&'static Board> {
+        self.manifest.board().ok().flatten()
+    }
+
     pub fn name(&self) -> &str {
         &self.manifest.project.name
     }
@@ -256,6 +285,39 @@ mod tests {
         assert!(Manifest::parse("[project]\nname = \"snake\"\nnmae = \"x\"\n").is_err());
         assert!(Manifest::parse("[project]\nname = \"Snake\"\n").is_err());
         assert!(Manifest::parse("[paths]\ngame = \"g\"\n").is_err());
+    }
+
+    #[test]
+    fn parses_board_and_rejects_unknown() {
+        let manifest = Manifest::parse(
+            "[project]
+name = \"snake\"
+board = \"esp32c3-super-mini\"
+",
+        )
+        .unwrap();
+        assert_eq!(
+            manifest.board().unwrap().map(|b| b.id),
+            Some("esp32c3-super-mini")
+        );
+        assert!(
+            Manifest::parse(
+                "[project]
+name = \"snake\"
+board = \"esp8266\"
+"
+            )
+            .is_err()
+        );
+        assert_eq!(Manifest::new("snake").board().unwrap(), None);
+        // 보드를 정하지 않으면 키를 쓰지 않는다.
+        assert!(!Manifest::new("snake").to_toml().contains("board"));
+    }
+
+    #[test]
+    fn board_round_trips_through_toml() {
+        let manifest = Manifest::with_board("pong", board::find("esp32c3-super-mini").unwrap());
+        assert_eq!(Manifest::parse(&manifest.to_toml()).unwrap(), manifest);
     }
 
     #[test]

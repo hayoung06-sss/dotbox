@@ -14,7 +14,8 @@ use dotbox_core::board::{self, Board, Pins};
 use dotbox_core::hal::Clock;
 use dotbox_core::pairing::{ROLE_RECORD_LEN, RoleRecord};
 use dotbox_core::protocol::BuildId;
-use dotbox_core::{Engine, EngineConfig, Error, Games, Io, Result, Side};
+use dotbox_core::testing::{FakeDisplay, FakeInput, loopback_pair};
+use dotbox_core::{Engine, EngineConfig, Error, Games, Io, LinkState, Result, Side};
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
@@ -25,6 +26,8 @@ use display::Ws2812;
 use input::Joystick;
 use link::EspNowLink;
 use status::StatusLed;
+
+use crate::Options;
 
 /// 빌드할 때 받은 보드 id. 없으면 기본 보드를 쓴다.
 const BOARD_ID: Option<&str> = option_env!("DOTBOX_BOARD");
@@ -47,16 +50,25 @@ where
     F: Fn() -> T,
     T: Into<Games>,
 {
+    run_with(make_games, Options::default())
+}
+
+/// [`run`]과 같지만 실행 옵션을 받는다.
+pub fn run_with<F, T>(make_games: F, options: Options) -> !
+where
+    F: Fn() -> T,
+    T: Into<Games>,
+{
     sys::link_patches();
     esp_idf_svc::log::EspLogger::initialize_default();
 
-    match start(make_games) {
+    match start(make_games, options) {
         Ok(never) => match never {},
         Err(err) => restart(err),
     }
 }
 
-fn start<F, T>(make_games: F) -> Result<Infallible>
+fn start<F, T>(make_games: F, options: Options) -> Result<Infallible>
 where
     F: Fn() -> T,
     T: Into<Games>,
@@ -79,21 +91,36 @@ where
     log::info!("보드 {} ({})", board.id, board.name);
 
     let role = role();
-    let peripherals = Peripherals::take().map_err(io("주변장치"))?;
-    let sysloop = EspSystemEventLoop::take().map_err(io("이벤트 루프"))?;
-    let nvs = EspDefaultNvsPartition::take().map_err(io("NVS"))?;
-
-    let mut link = EspNowLink::new(peripherals.modem, sysloop, nvs)?;
     let mut devices = Devices::new(&pins)?;
     let clock = EspClock;
-
+    let seed = random_seed();
     let config = EngineConfig {
-        seed: random_seed(),
+        seed,
         ..EngineConfig::new(role, build_id)
     };
     let mut engine = Engine::new(make_games(), config, clock.now_ms())?;
+    log::info!("역할 {role:?}, 연결 상태 {:?}", engine.link_state());
+
+    if options.solo {
+        let partner_config = EngineConfig {
+            seed,
+            ..EngineConfig::new(
+                match role {
+                    Side::Left => Side::Right,
+                    Side::Right => Side::Left,
+                },
+                build_id,
+            )
+        };
+        let partner = Engine::new(make_games(), partner_config, clock.now_ms())?;
+        return run_solo(engine, partner, devices, &clock);
+    }
+
+    let peripherals = Peripherals::take().map_err(io("주변장치"))?;
+    let sysloop = EspSystemEventLoop::take().map_err(io("이벤트 루프"))?;
+    let nvs = EspDefaultNvsPartition::take().map_err(io("NVS"))?;
+    let mut link = EspNowLink::new(peripherals.modem, sysloop, nvs)?;
     let mut last_state = engine.link_state();
-    log::info!("역할 {role:?}, 연결 상태 {last_state:?}");
 
     loop {
         let now = clock.now_ms();
@@ -105,14 +132,54 @@ where
         };
         engine.step(now, &mut io)?;
 
-        let state = engine.link_state();
-        if state != last_state {
-            log::info!("연결 상태: {last_state:?} -> {state:?}");
-            last_state = state;
-        }
-        if let Some(led) = devices.status.as_mut() {
-            led.set(state.status_led_on(now))?;
-        }
+        devices.show_link_state(engine.link_state(), &mut last_state, now)?;
+        thread::sleep(LOOP_INTERVAL);
+    }
+}
+
+/// 혼자 실행: 상대 모듈의 엔진을 같은 칩에서 함께 돌린다(`docs/boards.md` 7장).
+///
+/// 상대는 화면이 없고 조이스틱은 중앙에 둔다. 부저는 왼쪽(마스터) 엔진이 쓴다. ESP-NOW를 켜지 않고
+/// 메모리 안의 링크로 잇는다. 이 링크는 송신마다 할당하므로 개발·시험용이다.
+fn run_solo(
+    mut engine: Engine,
+    mut partner: Engine,
+    mut devices: Devices,
+    clock: &EspClock,
+) -> Result<Infallible> {
+    log::warn!("혼자 실행 모드: 상대 모듈 없이 이 칩에서 두 엔진을 돌립니다");
+    let (mut link, mut partner_link, _switch) = loopback_pair();
+    let mut partner_display = FakeDisplay::default();
+    let mut partner_input = FakeInput::default();
+    let local_is_master = engine.role() == Side::Left;
+    let mut last_state = engine.link_state();
+
+    loop {
+        let now = clock.now_ms();
+        let mut io = Io {
+            display: &mut devices.display,
+            input: &mut devices.input,
+            link: &mut link,
+            buzzer: if local_is_master {
+                Some(&mut devices.buzzer)
+            } else {
+                None
+            },
+        };
+        engine.step(now, &mut io)?;
+        let mut partner_io = Io {
+            display: &mut partner_display,
+            input: &mut partner_input,
+            link: &mut partner_link,
+            buzzer: if local_is_master {
+                None
+            } else {
+                Some(&mut devices.buzzer)
+            },
+        };
+        partner.step(now, &mut partner_io)?;
+
+        devices.show_link_state(engine.link_state(), &mut last_state, now)?;
         thread::sleep(LOOP_INTERVAL);
     }
 }
@@ -133,6 +200,18 @@ impl Devices {
             buzzer: LedcBuzzer::new(pins.buzzer)?,
             status: pins.status_led.map(StatusLed::new).transpose()?,
         })
+    }
+
+    /// 연결 상태가 바뀌면 로그를 남기고 상태 LED를 갱신한다.
+    fn show_link_state(&mut self, state: LinkState, last: &mut LinkState, now: u32) -> Result<()> {
+        if state != *last {
+            log::info!("연결 상태: {last:?} -> {state:?}");
+            *last = state;
+        }
+        if let Some(led) = self.status.as_mut() {
+            led.set(state.status_led_on(now))?;
+        }
+        Ok(())
     }
 }
 

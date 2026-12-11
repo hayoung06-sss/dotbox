@@ -67,9 +67,32 @@
   - TTF/OTF 1비트 글꼴 변환기 및 32×16 실기기 미리보기 탭 추가
   - 단음 부저(Hz/ms) 효과음·멜로디 편집기 및 PC 스피커 구형파 재생 탭 추가
   - 시리얼 포트 감지, `dotbox doctor`/`run` 실행, 좌·우·양쪽 모듈 플래시를 지원하는 기기 패널 탭 추가
+- `dotbox-studio`: S1 프로젝트 작업 공간 구현
+  - `dotbox-studio [DIR]` 실행 인자
+  - 시작 화면(최근 프로젝트·폴더 열기·새 프로젝트 생성)
+  - 사용자 설정(`studio.toml`)
+  - 개요 탭(`dotbox.toml`·`doctor` 점검·포트/플래시 상태)
+  - 프로젝트 설정 탭(`[paths]`·좌/우 포트 저장) 및 하단 출력·문제 패널 추가
+- `dotbox-studio`: GUI 독립 편집 명령 객체(`CommandHistory`) 기반 실행 취소/다시 실행(`Ctrl+Z`/`Ctrl+Y`)을 스프라이트·효과음 편집기에 적용하고, 파일 단위 탭 바·미저장(`●`) 표시·닫기 확인 팝업 추가
+- `dotbox-studio`: 1장 잔재 정리(실시간 CLI 스트리밍 및 [■ 중지], 기기 패널 경로 고정, 전역 밝기 분리)
+- `dotbox-studio`: 에셋 탐색기 기반 스프라이트(.png)·효과음(.sound.toml)·글꼴(.font.toml)·아이콘(icon.png) 즉시 열기 및 저장(Ctrl+S) 지원
+- `dotbox-studio`: 스프라이트 편집기 크기 동적 조절(1×1 ~ 32×16) 및 6종 그리기 도구(연필, 지우개, 채우기, 스포이드, 직선, 사각형) 추가
+- `dotbox-studio`: 스프라이트 편집기에 애니메이션 프레임(추가·복제·삭제·순서 이동·프레임별 시간·재생 미리보기) 및 프레임 단위 Undo/Redo 지원 추가
+- `dotbox-studio`: 글꼴 탭의 원본 TTF/OTF 경로 입력·불러오기 UI 복구, 임의 크기(1×1~32×16) 스프라이트 및 16×16 `icon.png` 불러오기 검사 분리, 앱 종료 시 실행 중 CLI 프로세스 자동 정리
+- `dotbox-studio`: 효과음 부저 권장 주파수(31~4000Hz) 범위 검사 및 경고 표시 추가
+- `dotbox-studio`: 글꼴 기준선(baseline) 정렬 미리보기 및 글자별 메트릭스·1비트 미니 비트맵 결과 표 추가
+- `dotbox-studio`: 문제 패널에 `cargo --message-format=json` 컴파일 진단(에러/경고) 실시간 파싱 및 구조화 목록 표시 연동
+- `dotbox-studio`: 하단 패널에 왼쪽/오른쪽 모듈 시리얼 로그 뷰어(나란히/단독 보기, 일시정지, 검색, 파일 저장, 패닉·재부팅 강조) 추가
+- `dotbox-studio`: 에셋 탐색기 관리 기능 추가 (새 에셋 만들기 모달, 이름 바꾸기, 복제, 삭제 확인 다이얼로그, OS 탐색기 열기 및 "기타" 파일 분류 표시)
+- `dotbox-studio`: 32×16 장면(화면) 미리보기 탭 추가 (임시 배치용 스크래치패드, 프로젝트 스프라이트 및 현재 캔버스 추가, 텍스트 배치 및 내장 3×5 폰트/TTF 변환기 연동, 마우스 드래그 위치 이동)
+- `dotbox new` 대화형 입력: 경로를 생략하거나 `-i`를 주면 이름·위치, 엔진 소스, 펌웨어 여부, 기본 보드, git init 중
+  옵션으로 정하지 않은 항목을 묻고, 같은 일을 하는 명령을 알려 준다. 터미널이 아니면 경로가 필요하다(종료 코드 2)
+- `dotbox.toml` `[project] board`(선택): 기본 대상 보드. `dotbox new --board`가 적고, `dotbox build`·`flash`에서 `--board`를 생략하면 쓴다
+- `dotbox-esp`: `run_with(make_games, Options { solo: true })`로 ESP32 한 대만으로 시험한다. 상대 모듈의 엔진을 같은 칩에서 돌린다
 
 ### Fixed
 
+- `dotbox-esp`: 패널 배선을 실기기에서 확인한 짝수 행 반전 지그재그로 바꿨다. 조이스틱 값을 4회 평균 내고 시작할 때 안정될 때까지 기다린다
 - 펌웨어 템플릿을 실제로 빌드하며 고쳤다. 이전에 `dotbox new`로 만든 프로젝트는 아래 네 파일을 새 템플릿대로 고쳐야 한다
   - `firmware/Cargo.toml`: `esp-idf-svc`를 직접 의존한다. 없으면 `build.rs`가 ESP-IDF 링크 설정을 찾지 못한다
   - `firmware/espflash.toml`: espflash 4 형식(`[idf_format_args]` 아래 `partition_table`)
