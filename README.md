@@ -56,7 +56,7 @@ cargo run -p dotbox-cli -- doctor # CLI를 설치하지 않고 실행
 ```sh
 cargo install --git https://github.com/hayoung06-sss/dotbox.git dotbox-cli
 
-dotbox new snake            # 게임 프로젝트 생성 (game, sim, firmware, assets)
+dotbox new snake            # 게임 프로젝트 생성 (game, sim, firmware, assets). 경로를 빼면 대화로 묻는다
 cd snake
 dotbox doctor               # 개발 환경 점검
 dotbox run                  # PC 시뮬레이터로 실행
@@ -66,6 +66,7 @@ dotbox monitor --side left  # 시리얼 로그
 ```
 
 엔진을 함께 고치면서 개발할 때는 `dotbox new snake --engine-path ../DotBoxEngine`으로 로컬 엔진을 씁니다.
+`--board <BOARD>`를 주면 `dotbox.toml`에 기본 보드가 기록되어 `build`와 `flash`가 그 보드를 씁니다.
 명령 전체와 프로젝트 구조는 [docs/cli.md](docs/cli.md)에 있습니다.
 
 ### 5. 직접 엔진 의존성 추가하기
@@ -96,6 +97,7 @@ fn main() -> dotbox_core::Result<()> {
 ```
 
 실기기에서는 같은 게임 코드를 두고 `dotbox_sim::run` 대신 `dotbox_esp::run`을 호출합니다(`dotbox new`가 만든 `firmware/`).
+ESP32 한 대로 시험할 때는 `dotbox_esp::run_with(MyGame::new, dotbox_esp::Options { solo: true })`를 씁니다([docs/boards.md](docs/boards.md) 7장).
 게임 API와 두 모듈의 동기화 방식은 [docs/game-api.md](docs/game-api.md)에 있고,
 [examples/hello](examples/hello/src/main.rs)가 가장 작은 예입니다.
 
@@ -131,7 +133,7 @@ dotbox-sim.workspace = true
 (`rust-toolchain.toml`, `.cargo/config.toml`, `sdkconfig.defaults`, `partitions.csv`)은 `dotbox new`가 만들어 줍니다.
 
 ```sh
-dotbox build                # 펌웨어 빌드. --board로 보드를 고른다(docs/boards.md)
+dotbox build                # 펌웨어 빌드. --board나 dotbox.toml의 board로 보드를 정한다(docs/boards.md)
 dotbox flash --side both    # 두 모듈에 굽고 역할(왼쪽/오른쪽) 기록
 ```
 
