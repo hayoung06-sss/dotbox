@@ -100,7 +100,11 @@ cargo install --git https://github.com/hayoung06-sss/dotbox.git dotbox-studio   
 - `firmware/`의 `rust-toolchain.toml` 덕분에 그 디렉토리에서 실행한 `cargo`는 자동으로 esp 툴체인을 쓴다. CLI는 `+esp`를 붙이지 않는다.
 - Windows에서는 펌웨어 target 디렉토리를 `C:/dbx/<name>`, ESP-IDF 도구 설치 위치를 `C:/dbx/espressif`로 둔다.
   `.cargo/config.toml`에 적으므로 CLI 없이 `cargo build`를 직접 실행해도 같은 설정이 적용된다.
-- `dotbox-esp`가 아직 없으므로 지금 만든 `firmware/`는 빌드되지 않는다. `dotbox-esp`를 만들 때 템플릿을 함께 검증한다.
+- 템플릿은 `esp32-devkitc-v4`, `esp32c3-super-mini`로 실제 빌드해 확인했다(2026-12-09, ESP-IDF v5.3.3, esp-idf-svc 0.54).
+  처음 빌드할 때 ESP-IDF를 `C:/dbx/espressif`에 내려받아 컴파일하므로 시간이 걸린다(ESP32 약 8분).
+- `firmware/Cargo.toml`은 `esp-idf-svc`를 직접 의존한다. `build.rs`(embuild)가 직접 의존한 `esp-idf-*` crate에서만
+  ESP-IDF 링크 설정을 읽기 때문이다. 버전은 `dotbox-esp`와 같게 둔다(테스트로 확인한다).
+- `espflash.toml`은 espflash 4 형식(`[idf_format_args]` 아래 `partition_table`)이다.
 
 ### 5.1 `dotbox.toml`
 
@@ -135,12 +139,14 @@ right = "3f9a1c0e7b2d4a61"
 ### 5.3 파티션 테이블
 
 플래시 4 MB를 가정한다. 보드가 확정되면 다시 확인한다.
+`dotbox` 파티션의 부타입은 사용자 데이터용 `undefined`(0x06)다. espflash는 0x40 같은 임의 데이터 부타입을 읽지 못한다.
+펌웨어는 이 파티션을 이름(`dotbox`)으로 찾는다.
 
 | 이름 | 종류 | 오프셋 | 크기 | 용도 |
 |---|---|---|---|---|
 | `nvs` | data/nvs | 0x9000 | 0x6000 | ESP-IDF 기본 |
 | `phy_init` | data/phy | 0xF000 | 0x1000 | ESP-IDF 기본 |
-| `dotbox` | data/0x40 | **0x10000** | 0x1000 | 역할 레코드([pairing.md](pairing.md) 2.1) |
+| `dotbox` | data/undefined(0x06) | **0x10000** | 0x1000 | 역할 레코드([pairing.md](pairing.md) 2.1) |
 | `factory` | app/factory | 0x20000 | 0x3E0000 | 펌웨어 |
 
 ### 5.4 이름 규칙
@@ -339,5 +345,5 @@ DotBox Studio를 실행한다. `DIR`을 생략하면 현재 프로젝트(없으�
 
 - 경로 길이 기준값(80자, 24자). ESP-IDF 빌드로 실측해 정한다.
 - 플래시 용량과 파티션 크기. 보드(CMODULE-43) 확정 후 확인한다. 보드별 차이는 [boards.md](boards.md).
-- 펌웨어 템플릿(`build.rs`, `.cargo/config.toml`, `sdkconfig.defaults`)의 실제 빌드 검증. `dotbox-esp`와 함께 한다.
+- 실기기에서 `dotbox flash`(굽기와 역할 기록)와 `build_id` 일치 확인. 보드가 연결된 PC에서 한다.
 - 에셋 원본·생성 형식. `docs/studio.md` 5장의 제안을 Studio 담당과 합의한다.

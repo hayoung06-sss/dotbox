@@ -76,8 +76,9 @@ crates/
   dotbox-sim/           # 라이브러리. PC 실행기: 마스터·슬레이브 엔진 두 개를 한 창에. 키보드 입력
 examples/               # 엔진 검증용 예제. 예제마다 별도 crate(workspace 멤버)
   hello/
-platform/               # (예정)
+platform/
   dotbox-esp/           # 라이브러리. ESP32 실행기. 별도 툴체인(esp)과 target이라 workspace에서 뺀다
+                        # 장치 코드는 cfg(target_os = "espidf")에서만 컴파일. 순수 로직(pixel)은 PC에서 테스트
 tools/                  # 호스트 개발 도구 (PC 전용)
   dotbox-tools/         # 라이브러리. 프로젝트 생성, doctor, 빌드·플래시, (예정) 에셋 변환. 게임 build.rs도 쓴다
     templates/          # `dotbox new`가 쓰는 게임 프로젝트 템플릿(*.tmpl, include_str!로 포함)
@@ -95,7 +96,10 @@ tools/                  # 호스트 개발 도구 (PC 전용)
 
 - 외부 게임의 펌웨어 바이너리는 `dotbox new`가 만든 `firmware/`에서 빌드한다. `rust-toolchain.toml`(channel = "esp"),
   `.cargo/config.toml`(target, target-dir, runner = espflash), `sdkconfig.defaults`, `partitions.csv`를 갖춘다.
-  템플릿은 `dotbox-esp`가 생길 때 실제 빌드로 검증해야 한다.
+  템플릿은 2026-12-09에 esp32·esp32c3로 실제 빌드해 확인했다. 실기기 동작(플래시, LED, ESP-NOW)은 아직 확인하지 않았다.
+- `dotbox-esp`는 보드마다 핀이 달라서 GPIO 번호를 런타임에 받는 ESP-IDF C API(`esp_idf_svc::sys`)를 직접 쓴다
+  (RMT·ADC 원샷·LEDC·GPIO, 새 드라이버). Wi-Fi와 ESP-NOW만 `esp-idf-svc` 래퍼를 쓴다.
+  `esp-idf-svc` 버전은 `dotbox-esp`와 펌웨어 템플릿에서 같게 둔다.
 - 핵심 원칙: 하드웨어 접근은 `dotbox-core`의 트레잇(`Display`, `InputSource`, `Buzzer`, `Link`, `Storage`, `Clock`)으로 추상화한다.
   `dotbox-esp`는 ESP 구현을, `dotbox-sim`과 테스트는 가짜 구현을 꽂는다.
 - 매 틱 경로와 렌더 경로에서는 힙 할당을 하지 않는다. 버퍼는 미리 잡아 재사용한다.
@@ -114,7 +118,14 @@ cargo clippy --workspace --all-targets
 cargo fmt --all
 cargo run -p hello             # 예제를 PC 시뮬레이터로 실행
 cargo run -p dotbox-cli -- doctor   # CLI를 설치하지 않고 실행
+
+# dotbox-esp (platform/dotbox-esp에서)
+cargo +stable test --target x86_64-pc-windows-msvc   # 순수 로직 테스트
 ```
+
+- 펌웨어 빌드 확인은 짧은 경로의 게임 프로젝트로 한다:
+  `dotbox -C C:\dbx\games new demo --engine-path <엔진 경로> --no-git` 후 `dotbox -C C:\dbx\games\demo build -y`.
+  `dotbox-esp`의 clippy는 그 `firmware/`에서 `cargo clippy --release -p dotbox-esp`로 돌린다.
 
 - 기능을 구현하면 테스트를 함께 쓴다. 하드웨어가 필요한 경로도 명령 구성과 판정 로직은 PC에서 테스트한다.
 

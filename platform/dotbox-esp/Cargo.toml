@@ -1,0 +1,15 @@
+[package]
+name = "dotbox-esp"
+version = "0.1.0"
+edition = "2024"
+description = "DotBox 엔진의 ESP32 실행기"
+publish = false
+
+[dependencies]
+dotbox-core = { path = "../../crates/dotbox-core" }
+log = "0.4"
+
+# 기기 코드는 ESP-IDF 타겟에서만 컴파일한다. 픽셀 변환 같은 순수 로직은 PC에서도 테스트한다:
+# cargo +stable test --target x86_64-pc-windows-msvc (platform/dotbox-esp에서)
+[target.'cfg(target_os = "espidf")'.dependencies]
+esp-idf-svc = { version = "0.54", features = ["std"] }

@@ -11,6 +11,8 @@ harness = false
 [dependencies]
 {{name}} = { path = "../game" }
 dotbox-esp = {{esp_dep}}
+# build.rs(embuild)는 직접 의존한 esp-idf-svc에서 ESP-IDF 링크 설정을 읽는다. 버전은 dotbox-esp와 같게 둔다.
+esp-idf-svc = "0.54"
 
 [build-dependencies]
 embuild = "0.33"

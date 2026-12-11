@@ -411,6 +411,36 @@ mod tests {
     }
 
     #[test]
+    fn espflash_config_uses_v4_layout() {
+        // espflash 4는 최상위 partition_table 키를 오류로 처리한다.
+        let files = render_files(&context(true));
+        let config: toml::Table = file(&files, "firmware/espflash.toml").parse().unwrap();
+        assert_eq!(
+            config["idf_format_args"]["partition_table"].as_str(),
+            Some("partitions.csv")
+        );
+        assert!(config.get("partition_table").is_none());
+    }
+
+    #[test]
+    fn firmware_esp_idf_svc_matches_dotbox_esp() {
+        // 펌웨어 build.rs는 직접 의존한 esp-idf-svc에서 링크 설정을 읽는다. 버전이 다르면 두 벌이 섞인다.
+        let esp: toml::Table = include_str!("../../../platform/dotbox-esp/Cargo.toml")
+            .parse()
+            .unwrap();
+        let esp_version =
+            esp["target"]["cfg(target_os = \"espidf\")"]["dependencies"]["esp-idf-svc"]["version"]
+                .as_str()
+                .unwrap();
+        let files = render_files(&context(true));
+        let firmware: toml::Table = file(&files, "firmware/Cargo.toml").parse().unwrap();
+        assert_eq!(
+            firmware["dependencies"]["esp-idf-svc"].as_str(),
+            Some(esp_version)
+        );
+    }
+
+    #[test]
     fn firmware_config_supports_every_board() {
         let files = render_files(&context(true));
         let text = file(&files, "firmware/.cargo/config.toml");

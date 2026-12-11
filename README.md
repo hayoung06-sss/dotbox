@@ -4,8 +4,9 @@ ESP32 기반 도트매트릭스 휴대용 게임기 **DotBox**용 게임 엔진�
 
 이 저장소에는 엔진과 개발 도구(`dotbox` CLI)가 들어 있습니다. 게임은 별도 저장소에서 엔진을 의존성으로 가져다 씁니다.
 
-> 현재 엔진은 초기 단계입니다. 아래 API(`Game`, `dotbox_sim::run`)는 바뀔 수 있고,
-> ESP32 실행기(`dotbox-esp`)는 아직 없습니다. 변경 내역은 [CHANGELOG.md](CHANGELOG.md)에 기록합니다.
+> 현재 엔진은 초기 단계입니다. 아래 API(`Game`, `dotbox_sim::run`, `dotbox_esp::run`)는 바뀔 수 있습니다.
+> ESP32 실행기(`dotbox-esp`)는 펌웨어 빌드까지 확인했고, 실기기 동작은 아직 확인하지 않았습니다.
+> 변경 내역은 [CHANGELOG.md](CHANGELOG.md)에 기록합니다.
 
 ## 사용 방법
 
@@ -19,6 +20,8 @@ ESP32 기반 도트매트릭스 휴대용 게임기 **DotBox**용 게임 엔진�
   espup install
   ```
 
+  설치 후 새 터미널을 엽니다(Windows에서는 espup이 사용자 환경 변수를 등록합니다. 안 되면 `~/export-esp.ps1`을 실행).
+
 ### 2. 저장소 구조
 
 ```
@@ -29,7 +32,7 @@ crates/
 examples/
   hello/          # 엔진 동작 확인용 2인 예제. 두 플레이어가 각자 점을 움직인다
 platform/
-  dotbox-esp/     # (예정) ESP32 실행기. esp 툴체인이 따로 필요해 workspace에서 뺀다
+  dotbox-esp/     # ESP32 실행기. esp 툴체인이 따로 필요해 workspace에서 뺀다
 tools/
   dotbox-tools/   # 개발 도구 라이브러리. CLI와 Studio가 함께 쓰는 실제 구현
   dotbox-cli/     # `dotbox` 명령줄 도구. 프로젝트 생성, 환경 점검, 실행, 플래시
@@ -57,7 +60,8 @@ dotbox new snake            # 게임 프로젝트 생성 (game, sim, firmware, a
 cd snake
 dotbox doctor               # 개발 환경 점검
 dotbox run                  # PC 시뮬레이터로 실행
-dotbox flash --side both    # 두 모듈에 같은 펌웨어를 굽고 역할 기록 (dotbox-esp 완성 후)
+dotbox build                # 펌웨어 빌드 (보드와 빌드 종류를 묻는다)
+dotbox flash --side both    # 두 모듈에 같은 펌웨어를 굽고 역할 기록
 dotbox monitor --side left  # 시리얼 로그
 ```
 
@@ -91,7 +95,7 @@ fn main() -> dotbox_core::Result<()> {
 }
 ```
 
-실기기에서는 같은 게임 코드를 두고 `dotbox_sim::run` 대신 `dotbox_esp::run`을 호출합니다(예정).
+실기기에서는 같은 게임 코드를 두고 `dotbox_sim::run` 대신 `dotbox_esp::run`을 호출합니다(`dotbox new`가 만든 `firmware/`).
 게임 API와 두 모듈의 동기화 방식은 [docs/game-api.md](docs/game-api.md)에 있고,
 [examples/hello](examples/hello/src/main.rs)가 가장 작은 예입니다.
 
@@ -121,15 +125,17 @@ dotbox-sim.workspace = true
 
 실행은 `cargo run -p my-example`로 합니다.
 
-### 7. 실기기용 펌웨어 빌드 (예정)
+### 7. 실기기용 펌웨어 빌드
 
-`dotbox-esp`가 준비되면 `dotbox new`가 만든 `firmware/`에서 빌드합니다. 필요한 파일
+`dotbox new`가 만든 `firmware/`에서 빌드합니다. 필요한 파일
 (`rust-toolchain.toml`, `.cargo/config.toml`, `sdkconfig.defaults`, `partitions.csv`)은 `dotbox new`가 만들어 줍니다.
 
 ```sh
-dotbox build                # 펌웨어 빌드
+dotbox build                # 펌웨어 빌드. --board로 보드를 고른다(docs/boards.md)
 dotbox flash --side both    # 두 모듈에 굽고 역할(왼쪽/오른쪽) 기록
 ```
+
+처음 빌드할 때는 ESP-IDF를 내려받아 컴파일하므로 시간이 걸립니다(ESP32 기준 약 8분). 이후 빌드는 빠릅니다.
 
 Windows에서는 ESP-IDF 빌드가 경로 길이 제한에 걸릴 수 있어, `dotbox new`가 펌웨어 target 디렉토리를
 `C:/dbx/<게임 이름>`으로 잡습니다. 프로젝트 경로에 한글, 공백, OneDrive가 들어가면 빌드가 실패하므로

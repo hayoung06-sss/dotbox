@@ -36,6 +36,19 @@ pub enum LinkState {
     Rejected(RejectReason),
 }
 
+impl LinkState {
+    /// 상태 LED를 켤지(`docs/pairing.md` 4.2). 기기 실행기가 매 루프 현재 시각으로 부른다.
+    ///
+    /// `Searching`은 1 Hz(500 ms 켜짐, 500 ms 꺼짐), `Connected`는 계속 켜짐, `Rejected`는 4 Hz로 깜박인다.
+    pub fn status_led_on(self, now_ms: u32) -> bool {
+        match self {
+            Self::Searching => now_ms % 1000 < 500,
+            Self::Connected => true,
+            Self::Rejected(_) => now_ms % 250 < 125,
+        }
+    }
+}
+
 /// 엔진 설정.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EngineConfig {
@@ -471,6 +484,26 @@ mod tests {
 
     const BUILD: BuildId = [7; 8];
     const CENTER: u16 = 2048;
+
+    #[test]
+    fn status_led_patterns() {
+        let on = |state: LinkState| -> Vec<bool> {
+            (0..2000)
+                .step_by(125)
+                .map(|t| state.status_led_on(t))
+                .collect()
+        };
+        assert!(on(LinkState::Connected).iter().all(|&lit| lit));
+        // 1 Hz: 500 ms 켜짐, 500 ms 꺼짐.
+        let searching = on(LinkState::Searching);
+        assert_eq!(
+            &searching[..8],
+            &[true, true, true, true, false, false, false, false]
+        );
+        // 4 Hz: 125 ms마다 바뀐다.
+        let rejected = on(LinkState::Rejected(RejectReason::BuildMismatch));
+        assert_eq!(&rejected[..4], &[true, false, true, false]);
+    }
 
     struct Module {
         engine: Engine,

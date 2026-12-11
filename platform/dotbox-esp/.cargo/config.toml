@@ -1,0 +1,31 @@
+# dotbox-esp를 단독으로 검사·빌드할 때 쓰는 설정. 게임 펌웨어는 자기 firmware/.cargo/config.toml을 쓴다.
+# 기본 보드(esp32-devkitc-v4)의 타겟이다. 다른 칩은 `cargo build --target <트리플>`과 MCU 환경 변수로 바꾼다.
+[build]
+target = "xtensa-esp32-espidf"
+# ESP-IDF 빌드는 긴 경로에서 실패한다(CLAUDE.md 주의).
+target-dir = "C:/dbx/dotbox-esp"
+
+[target.xtensa-esp32-espidf]
+linker = "ldproxy"
+rustflags = ["--cfg", "espidf_time64"]
+
+[target.xtensa-esp32s3-espidf]
+linker = "ldproxy"
+rustflags = ["--cfg", "espidf_time64"]
+
+[target.riscv32imc-esp-espidf]
+linker = "ldproxy"
+rustflags = ["--cfg", "espidf_time64"]
+
+[target.riscv32imac-esp-espidf]
+linker = "ldproxy"
+rustflags = ["--cfg", "espidf_time64"]
+
+[unstable]
+build-std = ["std", "panic_abort"]
+
+[env]
+MCU = "esp32"
+DOTBOX_BOARD = "esp32-devkitc-v4"
+ESP_IDF_VERSION = "v5.3.3"
+ESP_IDF_TOOLS_INSTALL_DIR = "C:/dbx/espressif"

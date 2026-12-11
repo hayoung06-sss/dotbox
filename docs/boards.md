@@ -1,7 +1,7 @@
 # 보드 프로필 명세 (v0.1)
 
-> 상태: **도구 쪽 구현됨**(`dotbox_core::board`, `dotbox build --board`, `dotbox flash --board`).
-> 기기 쪽(`dotbox-esp`가 `DOTBOX_BOARD`로 핀맵을 고르는 부분)은 `dotbox-esp`를 만들 때 구현한다.
+> 상태: **구현됨**(`dotbox_core::board`, `dotbox build --board`, `dotbox flash --board`, `dotbox-esp`).
+> `esp32-devkitc-v4`와 `esp32c3-super-mini`로 펌웨어 빌드까지 확인했다(2026-12-09). 실기기 동작은 확인 전이다.
 
 ## 1. 목적
 
@@ -17,8 +17,11 @@ DotBox의 하드웨어 기준은 원본 ESP32 보드(ESP32-DevKitC V4)다("DotBo
 2. CLI는 `firmware/`에서 `cargo build --target <보드의 Rust 타겟>`을 실행하고 환경 변수 두 개를 넘긴다.
    - `MCU`: ESP-IDF 칩 이름(`esp32`, `esp32c3` 등). `esp-idf-sys`가 읽는다.
    - `DOTBOX_BOARD`: 보드 id(`board::BOARD_ENV`).
-3. (예정) `dotbox-esp`는 컴파일할 때 `DOTBOX_BOARD`를 읽어 `board::find`로 핀맵을 찾는다. 핀맵이 없는 보드면 컴파일 오류나
-   시작 시 오류 로그로 알린다. 구체적인 방법은 `dotbox-esp`를 만들 때 정한다.
+3. `dotbox-esp`는 컴파일할 때 `DOTBOX_BOARD`와 `MCU`를 `option_env!`로 읽어 두고, 시작할 때 `board::find`로 핀맵을 찾는다.
+   값이 바뀌면 Cargo가 `dotbox-esp`를 다시 컴파일한다.
+   - 값이 없으면 기본 보드, 모르는 id면 오류 로그를 남기고 기본 보드로 동작한다.
+   - 보드의 칩과 `MCU`가 다르거나 핀맵이 없는 범용 보드면 오류 로그를 남기고 멈춘다. 재시작해도 해결되지 않는 설정 문제라
+     재시작을 반복하지 않는다([errors.md](errors.md) 2장).
 
 `firmware/.cargo/config.toml`의 `[env]`에도 기본 보드의 `MCU`, `DOTBOX_BOARD`가 있다. Cargo `[env]`는 이미 설정된 환경 변수를
 덮어쓰지 않으므로 CLI가 넘긴 값이 우선한다. CLI 없이 `cargo build`를 직접 실행하면 기본 보드로 빌드된다.
@@ -92,6 +95,7 @@ C3는 코어가 하나이고 RAM이 원본 ESP32보다 작다. 성능과 메모�
 ## 미결 사항
 
 - `esp32c3-super-mini` 핀맵의 실물 확인.
-- `dotbox-esp`가 `DOTBOX_BOARD`로 핀맵을 고르는 방법(컴파일 시 상수, `cfg`, 런타임 조회).
+- 패널 배선. `dotbox-esp`는 16×16 패널을 행 단위 지그재그(짝수 행 왼쪽→오른쪽)로 가정한다(`pixel::PANEL_WIRING`).
+  실물이 다르면 그 상수만 고친다. 보드마다 다르면 `Board`에 배선 항목을 추가한다.
 - C3 등 단일 코어 칩에서 틱 예산과 메모리가 충분한지.
 - 두 모듈이 서로 다른 보드인 경우. 지금은 두 모듈이 **같은 이미지**를 쓰므로 같은 보드여야 한다([pairing.md](pairing.md)).

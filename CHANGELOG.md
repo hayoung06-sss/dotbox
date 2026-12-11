@@ -53,6 +53,11 @@
   - `dotbox studio`: PATH의 `dotbox-studio` 실행
   - `dotbox build --board <BOARD> --release|--debug -y`: 대상 보드 선택. 옵션으로 주지 않은 항목은 터미널에서 대화로 묻고,
     `--yes`나 터미널이 아닐 때는 기본값을 쓴다. `dotbox flash --board <BOARD>`도 추가(기본 `esp32-devkitc-v4`)
+- `dotbox-esp`(`platform/dotbox-esp`): ESP32 실행기 `run(make_games) -> !`. 펌웨어 빌드까지 확인했고 실기기 동작은 확인 전이다
+  - WS2812B(RMT), 조이스틱(ADC1 원샷)과 버튼, 부저(LEDC), ESP-NOW 브로드캐스트 링크, 연결 상태 LED
+  - 보드는 빌드 환경 변수 `DOTBOX_BOARD`로 고르고, 역할은 `dotbox` 파티션의 역할 레코드에서 읽는다(없으면 왼쪽)
+  - 복구할 수 없는 오류는 로그를 남기고 재시작한다. 부팅할 때 리셋 원인과 `build_id`를 로그로 남긴다
+- `dotbox-core`: `LinkState::status_led_on(now_ms)`. 상태 LED 깜박임 패턴(`docs/pairing.md` 4.2)
 - `dotbox-core::board`: 보드 프로필(칩, Rust 타겟, 플래시 크기, 핀맵)과 빌드 환경 변수 `DOTBOX_BOARD`. 명세는 `docs/boards.md`
   - `esp32-devkitc-v4`(기본), `esp32c3-super-mini`(핀맵은 제안 값), 범용 `esp32s3`·`esp32c6`(핀맵 없음, 빌드만 가능)
   - 펌웨어 템플릿 `.cargo/config.toml`에 네 칩의 타겟 설정 추가. 이전에 만든 프로젝트는 기본 보드 외에는 `[target.*]` 절을 옮겨 와야 한다
@@ -62,3 +67,11 @@
   - TTF/OTF 1비트 글꼴 변환기 및 32×16 실기기 미리보기 탭 추가
   - 단음 부저(Hz/ms) 효과음·멜로디 편집기 및 PC 스피커 구형파 재생 탭 추가
   - 시리얼 포트 감지, `dotbox doctor`/`run` 실행, 좌·우·양쪽 모듈 플래시를 지원하는 기기 패널 탭 추가
+
+### Fixed
+
+- 펌웨어 템플릿을 실제로 빌드하며 고쳤다. 이전에 `dotbox new`로 만든 프로젝트는 아래 네 파일을 새 템플릿대로 고쳐야 한다
+  - `firmware/Cargo.toml`: `esp-idf-svc`를 직접 의존한다. 없으면 `build.rs`가 ESP-IDF 링크 설정을 찾지 못한다
+  - `firmware/espflash.toml`: espflash 4 형식(`[idf_format_args]` 아래 `partition_table`)
+  - `firmware/partitions.csv`: `dotbox` 파티션 부타입을 `0x40`에서 `undefined`로 바꿨다. espflash가 `0x40`을 읽지 못한다
+  - `firmware/sdkconfig.defaults`: `CONFIG_FREERTOS_HZ=1000`(엔진 루프 2 ms 간격)
